@@ -7,7 +7,6 @@ use async_trait::async_trait;
 use toasty_core::{
     Result,
     driver::{Capability, ConnectContext, Connection, Driver},
-    schema::{db::Migration, diff},
 };
 
 #[derive(Debug, toasty::Model)]
@@ -18,8 +17,8 @@ struct User {
     name: String,
 }
 
-/// A driver whose database is never reachable. Schema building and SQL
-/// generation are delegated to SQLite; every connection attempt fails.
+/// A driver whose database is never reachable. Schema building is delegated
+/// to SQLite; every connection attempt fails.
 #[derive(Debug)]
 struct UnreachableDriver {
     inner: toasty_driver_sqlite::Sqlite,
@@ -49,10 +48,6 @@ impl Driver for UnreachableDriver {
         )))
     }
 
-    fn generate_migration(&self, diff: &diff::Schema<'_>) -> Migration {
-        self.inner.generate_migration(diff)
-    }
-
     async fn reset_db(&self) -> Result<()> {
         unreachable!("reset_db is not called by these tests")
     }
@@ -79,12 +74,19 @@ async fn build_lazy_does_not_connect() {
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].name, "users");
 
-    // SQL generation needs only the driver, not a connection.
-    let empty = toasty::schema::db::Schema::default();
-    let hints = diff::RenameHints::default();
-    let schema_diff = diff::Schema::from(&empty, &db.schema().db, &hints);
-    let Migration::Sql(sql) = db.driver().generate_migration(&schema_diff);
-    assert!(sql.contains("CREATE TABLE"), "{sql}");
+    // SQL generation needs only the capability, not a connection.
+    #[cfg(feature = "migration")]
+    {
+        let generated = toasty::migration::generate(
+            db.driver().capability(),
+            &toasty::schema::db::Schema::default(),
+            &db.schema().db,
+            &Default::default(),
+        )
+        .unwrap();
+        let toasty::schema::db::Migration::Sql(sql) = generated.migration;
+        assert!(sql.contains("CREATE TABLE"), "{sql}");
+    }
 }
 
 #[tokio::test]
