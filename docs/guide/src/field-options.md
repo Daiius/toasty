@@ -75,7 +75,7 @@ Supported type values:
 | `int`, `i8`, `i16`, `i32`, `i64` | Integer (various sizes) |
 | `uint`, `u8`, `u16`, `u32`, `u64` | Unsigned integer |
 | `text` | Text |
-| `varchar(N)` | Variable-length string with max length |
+| `varchar(N)` | Variable-length string of at most `N` characters |
 | `json` | Native JSON on PostgreSQL and MySQL |
 | `jsonb` | Native binary JSON on PostgreSQL |
 | `numeric`, `numeric(P, S)` | Decimal with optional precision and scale |
