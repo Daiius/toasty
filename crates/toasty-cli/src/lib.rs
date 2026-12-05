@@ -54,6 +54,13 @@ use toasty::Db;
 /// execute the matching subcommand, or [`parse_from`](Self::parse_from) to
 /// parse from an arbitrary iterator (useful for testing).
 ///
+/// `migration generate`, `migration snapshot` and `migration drop` only read
+/// the schema and never use the connection. To run them without a reachable
+/// database, open the handle with
+/// [`Builder::connect_lazy`](toasty::db::Builder::connect_lazy) instead of
+/// `connect`; commands that need the database (`apply`, `reset`) then connect
+/// when they run.
+///
 /// # Examples
 ///
 /// ```ignore
