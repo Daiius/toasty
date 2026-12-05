@@ -51,6 +51,7 @@ fn db_schema() -> DbSchema {
                 },
             },
             indices: vec![],
+            foreign_keys: vec![],
         }],
     }
 }

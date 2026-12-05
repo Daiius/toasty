@@ -1,0 +1,5 @@
+error: `foreign_key(disabled)` cannot be combined with referential actions
+  --> tests/ui/belongs_to_fk_disabled_with_action.rs:18:62
+   |
+18 |     #[belongs_to(key = user_id, references = id, foreign_key(disabled, on_delete = cascade))]
+   |                                                              ^^^^^^^^

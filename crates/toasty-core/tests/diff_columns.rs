@@ -42,6 +42,7 @@ fn make_schema_with_columns(table_id: usize, columns: Vec<Column>) -> Schema {
             },
         },
         indices: vec![],
+        foreign_keys: vec![],
     });
     schema
 }

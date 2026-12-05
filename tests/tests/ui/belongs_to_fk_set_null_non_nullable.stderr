@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `on_delete = set_null` requires a nullable foreign key column, but `user_id` is not nullable
+  --> tests/ui/belongs_to_fk_set_null_non_nullable.rs:18:74
+   |
+18 |     #[belongs_to(key = user_id, references = id, foreign_key(on_delete = set_null))]
+   |                                                                          ^^^^^^^^ evaluation of `_::<impl toasty::schema::Model for Post>::schema::_` failed here

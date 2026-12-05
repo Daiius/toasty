@@ -1,0 +1,5 @@
+error: `on_delete = set_default` requires a default value on the foreign key column; add `#[default(...)]` to the key field
+  --> tests/ui/belongs_to_fk_set_default_without_default.rs:18:74
+   |
+18 |     #[belongs_to(key = user_id, references = id, foreign_key(on_delete = set_default))]
+   |                                                                          ^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: expected one of: `restrict`, `cascade`, `set_null`, `set_default`, `no_action`
+  --> tests/ui/belongs_to_fk_unknown_action.rs:18:74
+   |
+18 |     #[belongs_to(key = user_id, references = id, foreign_key(on_delete = delete))]
+   |                                                                          ^^^^^^

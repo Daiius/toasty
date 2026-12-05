@@ -69,6 +69,7 @@ fn make_schema_with_indices(table_id: usize, columns: Vec<Column>, indices: Vec<
             },
         },
         indices,
+        foreign_keys: vec![],
     });
     schema
 }

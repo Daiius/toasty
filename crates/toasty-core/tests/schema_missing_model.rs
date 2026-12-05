@@ -158,6 +158,7 @@ fn belongs_to_target_not_registered() {
                         source: model_a.field(0),
                         target: MISSING.field(0),
                     }],
+                    constraint: None,
                 },
             }),
         )],
