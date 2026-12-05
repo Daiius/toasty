@@ -20,7 +20,8 @@ use std::{sync::Arc, time::Duration};
 /// [`models!`](crate::models!) macro), optionally set a table name prefix with
 /// [`table_name_prefix`](Self::table_name_prefix), then call
 /// [`connect`](Self::connect) (URL-based) or [`build`](Self::build) (driver
-/// instance) to open the database.
+/// instance) to open the database. [`connect_lazy`](Self::connect_lazy) and
+/// [`build_lazy`](Self::build_lazy) do the same without connecting up front.
 ///
 /// # Examples
 ///
@@ -288,6 +289,87 @@ impl Builder {
     /// # });
     /// ```
     pub async fn build(&mut self, driver: impl Driver) -> Result<Db> {
+        let db = self.build_lazy(driver).await?;
+
+        // see if we're able to acquire a valid connection
+        let conn = db.shared.pool.get(db.shared.clone()).await?;
+        std::mem::drop(conn);
+
+        tracing::info!("database ready");
+        Ok(db)
+    }
+
+    /// Open a database handle from a URL string without connecting to it.
+    ///
+    /// Like [`connect`](Self::connect), but skips the initial connection
+    /// check: the schema is built from the registered models and the
+    /// driver's capabilities, and the first connection is opened only when
+    /// an operation needs one. Connection errors surface from that first
+    /// operation instead of from this call.
+    ///
+    /// This is useful for tooling that only needs the schema and the
+    /// driver's SQL generation, such as `toasty-cli migration generate`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL cannot be parsed, the scheme is
+    /// unsupported or its feature flag is not enabled, or the schema cannot
+    /// be built for the driver.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+    /// # #[derive(Debug, toasty::Model)]
+    /// # struct User {
+    /// #     #[key]
+    /// #     id: i64,
+    /// #     name: String,
+    /// # }
+    /// # #[cfg(feature = "sqlite")]
+    /// let db = toasty::Db::builder()
+    ///     .models(toasty::models!(User))
+    ///     .connect_lazy("sqlite::memory:")
+    ///     .await
+    ///     .unwrap();
+    /// # });
+    /// ```
+    pub async fn connect_lazy(&mut self, url: &str) -> Result<Db> {
+        let con = Connect::new(url).await?;
+        self.build_lazy(con).await
+    }
+
+    /// Build a [`Db`] from an already-constructed driver instance without
+    /// connecting to it.
+    ///
+    /// Like [`build`](Self::build), but skips the initial connection check.
+    /// See [`connect_lazy`](Self::connect_lazy) for details.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the driver reports invalid capabilities or the
+    /// schema cannot be built for the driver.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # tokio::runtime::Runtime::new().unwrap().block_on(async {
+    /// # #[derive(Debug, toasty::Model)]
+    /// # struct User {
+    /// #     #[key]
+    /// #     id: i64,
+    /// #     name: String,
+    /// # }
+    /// let driver = toasty_driver_sqlite::Sqlite::in_memory();
+    /// let db = toasty::Db::builder()
+    ///     .models(toasty::models!(User))
+    ///     .build_lazy(driver)
+    ///     .await
+    ///     .unwrap();
+    /// assert_eq!(db.schema().db.tables.len(), 1);
+    /// # });
+    /// ```
+    pub async fn build_lazy(&mut self, driver: impl Driver) -> Result<Db> {
         tracing::info!(models = self.models.len(), "building database schema");
         let capability = driver.capability();
         capability.validate()?;
@@ -300,11 +382,6 @@ impl Builder {
 
         let shared = Arc::new(Shared { engine, pool });
 
-        // see if we're able to acquire a valid connection
-        let conn = shared.pool.get(shared.clone()).await?;
-        std::mem::drop(conn);
-
-        tracing::info!("database ready");
         Ok(Db { shared })
     }
 }
