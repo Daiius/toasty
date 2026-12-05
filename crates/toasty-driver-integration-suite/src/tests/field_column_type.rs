@@ -25,6 +25,13 @@ pub async fn specify_constrained_string_field(test: &mut Test) -> Result<()> {
     // Creating a user with a name larger than 5 characters should fail.
     let res = User::create().name("too long").exec(&mut db).await;
     assert!(res.is_err());
+
+    // The limit counts characters, not bytes: 5 multi-byte characters fit.
+    let u = User::create().name("あいうえお").exec(&mut db).await?;
+    assert_eq!(u.name, "あいうえお");
+
+    let res = User::create().name("あいうえおか").exec(&mut db).await;
+    assert!(res.is_err());
     Ok(())
 }
 
