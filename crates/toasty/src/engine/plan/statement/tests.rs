@@ -94,6 +94,7 @@ fn mutation_query_pk_binds_key_and_row_filters_to_their_dependencies() -> Result
             batch_load_args: IndexSet::new(),
         },
         remaining_deps: Vec::new(),
+        exec_node: None,
     }
     .plan_primary_key_execution(update, &mut index_plan, &stmt::Type::Unit);
 
@@ -170,6 +171,7 @@ fn rewrite(expr: Expr) -> Option<Expr> {
             batch_load_args: IndexSet::new(),
         },
         remaining_deps: vec![],
+        exec_node: None,
     }
     .rewrite_parent_only_conjunct(&child, expr)
 }
@@ -323,6 +325,7 @@ fn arg_dependencies_preserve_map_and_let_scopes() {
             batch_load_args: IndexSet::new(),
         },
         remaining_deps: vec![],
+        exec_node: None,
     }
     .rewrite_arg_dependencies(&mut predicate);
 

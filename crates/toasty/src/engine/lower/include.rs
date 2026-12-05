@@ -605,7 +605,7 @@ impl LowerStatement<'_, '_> {
 
         if self.cx.is_insert_with_row() && field.ty.is_belongs_to() {
             // The relation query reads keys written by the enclosing inserts.
-            self.order_relation_load_after_enclosing_inserts(&relation_load);
+            self.order_after_enclosing_inserts(&relation_load);
             Self::single_relation_from_load(relation_load)
         } else {
             relation_load

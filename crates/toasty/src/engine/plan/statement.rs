@@ -185,6 +185,12 @@ struct PlanStatement<'a, 'b> {
 
     /// True if the statement's dependencies have been tracked
     remaining_deps: Vec<hir::StmtId>,
+
+    /// The node that performs the statement's database operation, when data
+    /// loading wraps it (e.g. in a `Const` for a constant `RETURNING`).
+    /// Effect deps order this node; ordering only the wrapper would leave
+    /// the operation itself free to run first.
+    exec_node: Option<mir::NodeId>,
 }
 
 impl HirPlanner<'_> {
@@ -229,6 +235,7 @@ impl HirPlanner<'_> {
                 .filter(|&(_, &kind)| kind == hir::DepKind::Statement)
                 .map(|(&stmt_id, _)| stmt_id)
                 .collect(),
+            exec_node: None,
         };
         planner.plan(stmt)?;
 
@@ -323,6 +330,7 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
         // whose effect must precede it. The target may be an ancestor still
         // being planned; its data-load slot is reserved, so the edge resolves
         // regardless of planning order.
+        let effect_node_id = self.exec_node.unwrap_or(load_data_node_id);
         for (&dep, &kind) in &self.stmt_info.deps {
             if kind != hir::DepKind::Effect {
                 continue;
@@ -332,7 +340,7 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
                 .load_data_statement
                 .get()
                 .expect("effect dep target's data-load slot is reserved");
-            self.planner.mir[load_data_node_id].deps.insert(anchor);
+            self.planner.mir[effect_node_id].deps.insert(anchor);
         }
 
         // Now, for each back ref, we need to project the expression to what the
@@ -1176,6 +1184,7 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
         let mut load_data_node = self.insert_mir_with_deps(node);
 
         if let Some((const_value, const_ty)) = const_returning {
+            self.exec_node = Some(load_data_node);
             load_data_node = self.planner.mir.insert_with_deps(
                 mir::Const {
                     value: const_value,
@@ -2383,9 +2392,12 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
                     if let Ok(value) = expr.eval_const() {
                         let ty = value.infer_ty();
 
-                        self.planner
+                        let node_id = self
+                            .planner
                             .mir
-                            .insert_with_deps(mir::Const { value, ty }, [data_load_node_id])
+                            .insert_with_deps(mir::Const { value, ty }, [data_load_node_id]);
+                        self.apply_dependencies_to_node(node_id);
+                        node_id
                     } else {
                         let body = eval::Func::from_stmt(expr, returning_arg_tys(None));
 
@@ -2438,8 +2450,25 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
                 returning => panic!("unexpected `stmt::Returning` kind; returning={returning:#?}"),
             }
         } else {
+            // Dependent child statements are planned after the data load and
+            // may be ordered after it (e.g. writes that must follow this
+            // insert). Attaching them to the data load would be a cycle, so
+            // they get an output node of their own.
+            let (independent, dependent): (Vec<_>, Vec<_>) = self
+                .remaining_deps
+                .iter()
+                .partition(|&&stmt_id| self.planner.hir[stmt_id].independent);
+            self.remaining_deps = independent;
             self.apply_dependencies_to_node(data_load_node_id);
-            data_load_node_id
+            if dependent.is_empty() {
+                return data_load_node_id;
+            }
+            self.remaining_deps = dependent;
+            let ty = self.planner.mir[data_load_node_id].ty().clone();
+            self.insert_mir_with_deps(mir::Alias {
+                input: data_load_node_id,
+                ty,
+            })
         }
     }
 

@@ -188,9 +188,9 @@ struct LoweringState<'a> {
     dependencies: IndexSet<hir::StmtId>,
 
     /// INSERT statements currently being lowered, outermost first. A
-    /// `belongs_to` returning-load subquery depends on these so it executes
-    /// after enclosing inserts (a nested create inserts children before the
-    /// parent, and the loaded row may be the parent's).
+    /// `belongs_to` returning-load subquery and a nested child insert depend
+    /// on these so they execute after the enclosing inserts (the loaded row
+    /// may be the parent's; the child's foreign key references the parent).
     insert_stmts: Vec<hir::StmtId>,
 
     /// Tracks errors that occurred while lowering the statement
@@ -2492,6 +2492,8 @@ fn assert_lowered_in_list(expr: &stmt::Expr, list: &stmt::Expr) {
         stmt::Expr::List(list) => {
             assert!(list.items.iter().all(stmt::Expr::is_value));
         }
+        // A sub-statement's result, read before this statement runs.
+        stmt::Expr::Arg(_) => {}
         _ => panic!("invalid; should have been caught earlier"),
     }
 }
