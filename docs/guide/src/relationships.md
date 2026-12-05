@@ -263,9 +263,54 @@ assert!(Post::get_by_id(&mut db, &posts[0].id).await.is_err());
 If `user_id` were `Option<u64>` instead, the post would survive the deletion
 with `user_id` set to `None`.
 
-This behavior is applied at the application level by Toasty's query engine, not
-by database-level foreign key constraints. Toasty inspects the schema and
-generates the appropriate cascade deletes or null-setting updates automatically.
+This behavior is applied at the application level by Toasty's query engine.
+Toasty inspects the schema and generates the appropriate cascade deletes or
+null-setting updates automatically. It runs these child statements before
+deleting the parent, so it works with or without database-level constraints.
+
+## Database foreign key constraints
+
+On PostgreSQL, every `#[belongs_to]` also creates a `FOREIGN KEY` constraint in
+the database, in `push_schema` and in generated migrations. By default the
+constraint is `ON DELETE RESTRICT ON UPDATE RESTRICT`. The constraint is named
+`fk_<table>_<key columns>`, for example `fk_posts_user_id`.
+
+Use the `foreign_key(...)` option to change the referential actions or to turn
+the constraint off:
+
+```rust,ignore
+// ON DELETE CASCADE ON UPDATE RESTRICT
+#[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+user: toasty::Deferred<User>,
+
+// Both actions at once: ON DELETE CASCADE ON UPDATE CASCADE
+#[belongs_to(key = user_id, references = id, foreign_key(on_action = cascade))]
+user: toasty::Deferred<User>,
+
+// No database constraint; the relation works as before
+#[belongs_to(key = user_id, references = id, foreign_key(disabled))]
+user: toasty::Deferred<User>,
+```
+
+The actions are `restrict`, `cascade`, `set_null`, `set_default`, and
+`no_action`. `set_null` requires a nullable key field (`Option<_>`), and
+`set_default` requires `#[default(...)]` on the key field; both are checked at
+compile time. `on_action` cannot be combined with `on_delete` or `on_update`.
+
+A constraint is only created when the referenced fields are the target's
+primary key or are covered by a unique index (`#[unique(...)]`), since the
+database requires that. Otherwise the relation keeps working without a
+constraint.
+
+> **Behavior change:** a `belongs_to` whose parent has no matching
+> `has_many`/`has_one` gets no application-level cascade (see above). With
+> the default `RESTRICT` constraint, deleting such a parent while children
+> still reference it now fails on PostgreSQL. Add a `has_many`/`has_one` on the
+> parent, choose `foreign_key(on_delete = cascade)` (or `set_null`), or use
+> `foreign_key(disabled)` to keep the previous behavior.
+
+SQLite, MySQL, Turso, and DynamoDB create no constraints yet; the
+`foreign_key(...)` option is accepted and ignored on those drivers.
 
 ## Choosing the right relationship type
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [**breaking**] create database `FOREIGN KEY` constraints from `#[belongs_to]`
+  on PostgreSQL, configurable with `foreign_key(disabled | on_delete = .. |
+  on_update = .. | on_action = ..)` (#366). The default is `ON DELETE RESTRICT
+  ON UPDATE RESTRICT`, so deleting a parent that has no `has_many`/`has_one`
+  back to its children now fails while children reference it. Migrations
+  generated from an existing snapshot add the constraints with
+  `ALTER TABLE .. ADD CONSTRAINT`.
+
 ## [0.12.0](https://github.com/tokio-rs/toasty/compare/toasty-v0.11.0...toasty-v0.12.0) - 2026-12-05
 
 ### Added
