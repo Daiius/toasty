@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated from an existing snapshot add the constraints with
   `ALTER TABLE .. ADD CONSTRAINT`.
 
+### Fixed
+
+- write a parent before the rows that reference it: a nested create inserts
+  the parent before its children even when the key is client-generated
+  (UUID), and associating existing rows with a new parent updates them after
+  the parent's insert
+- re-pointing a `belongs_to` whose pair is a required `has_one` deletes the
+  previous owner after the re-point instead of before it, and no longer
+  deletes the new owner along with it
+
 ## [0.12.0](https://github.com/tokio-rs/toasty/compare/toasty-v0.11.0...toasty-v0.12.0) - 2026-12-05
 
 ### Added

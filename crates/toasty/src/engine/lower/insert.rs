@@ -175,22 +175,60 @@ impl LowerStatement<'_, '_> {
         }
     }
 
-    /// Make a relation load wait for the database writes that can create its row.
-    pub(super) fn order_relation_load_after_enclosing_inserts(&mut self, load: &stmt::Expr) {
-        let stmt::Expr::Arg(expr_arg) = load else {
-            unreachable!("belongs_to subquery lowers to a sub-statement arg");
+    /// Make a sub-statement wait for the database writes of the enclosing
+    /// inserts.
+    ///
+    /// Used for a `belongs_to` returning-load (it may read the row an
+    /// enclosing insert creates) and for a nested child insert (its foreign
+    /// key references the parent row, which must exist first when the
+    /// database enforces the constraint).
+    pub(super) fn order_after_enclosing_inserts(&mut self, sub: &stmt::Expr) {
+        let stmt::Expr::Arg(expr_arg) = sub else {
+            unreachable!("sub-statement lowers to an arg");
         };
         let crate::engine::hir::Arg::Sub {
             stmt_id: sub_id, ..
         } = self.curr_stmt_info().args[expr_arg.position]
         else {
-            unreachable!("subquery arg refers to a sub-statement");
+            unreachable!("arg refers to a sub-statement");
         };
 
+        self.order_stmt_after_enclosing_inserts(sub_id);
+    }
+
+    /// Make a statement wait for the database writes of the enclosing
+    /// inserts. See [`Self::order_after_enclosing_inserts`].
+    pub(super) fn order_stmt_after_enclosing_inserts(
+        &mut self,
+        sub_id: crate::engine::hir::StmtId,
+    ) {
+        let inserts = self.state.insert_stmts.clone();
+        for target in inserts {
+            self.order_stmt_after_ancestor(sub_id, target);
+        }
+    }
+
+    /// Make a statement wait for the database write of `target`, a
+    /// statement in the current scope stack.
+    pub(super) fn order_stmt_after_ancestor(
+        &mut self,
+        sub_id: crate::engine::hir::StmtId,
+        target: crate::engine::hir::StmtId,
+    ) {
         let state = &mut *self.state;
-        let (insert_stmts, hir) = (&state.insert_stmts, &mut state.hir);
-        for &target in insert_stmts {
-            hir[sub_id].add_dep(target, crate::engine::hir::DepKind::Effect);
+        state.hir[sub_id].add_dep(target, crate::engine::hir::DepKind::Effect);
+
+        // An effect dep on an ancestor makes the statement depend on that
+        // ancestor, so it is not independent, and neither is any statement
+        // between them. Otherwise the planner would run it (or a statement
+        // containing it) before the ancestor's data load: an ordering cycle,
+        // broken arbitrarily at execution time.
+        state.hir[sub_id].independent = false;
+        for scope in state.scopes.iter().rev() {
+            if scope.stmt_id == target {
+                break;
+            }
+            state.hir[scope.stmt_id].independent = false;
         }
     }
 

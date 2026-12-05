@@ -438,7 +438,14 @@ impl LowerStatement<'_, '_> {
             }));
         }
 
-        self.new_dependency(stmt);
+        let update = self.new_dependency(stmt);
+
+        // When the source is being inserted, the existing child's foreign key
+        // is pointed at a row that does not exist until the insert runs, so
+        // a database foreign key constraint needs the update to come after.
+        if self.state.insert_stmts.last() == Some(&self.scope_stmt_id()) {
+            self.order_stmt_after_enclosing_inserts(update);
+        }
     }
 
     fn plan_mut_has_many_disassociate_expr(
@@ -529,6 +536,13 @@ impl LowerStatement<'_, '_> {
         // Run the canonical pipeline on the synthesized child insert and
         // stitch it onto the parent as an `Expr::Arg`.
         let arg = self.lower_sub_stmt(stmt::Statement::Insert(stmt));
+
+        // The child's foreign key references the parent row. When the parent
+        // key is known up front (e.g. a client-generated UUID), nothing else
+        // orders the child after the parent, and a database foreign key
+        // constraint would reject the child. Insert the parent first.
+        self.order_after_enclosing_inserts(&arg);
+
         source.set_returning_field(_field, arg);
     }
 
@@ -569,8 +583,13 @@ impl LowerStatement<'_, '_> {
 
             if pair.ty.is_has_one() && !pair.nullable {
                 self.relation_step(field, |planner| {
-                    let delete = planner.relation_pair_scope(pair.id, source).delete();
-                    planner.new_dependency(delete);
+                    if planner.state.insert_stmts.last() == Some(&planner.scope_stmt_id()) {
+                        // An inserted row has no previous owner to delete.
+                        let delete = planner.relation_pair_scope(pair.id, source).delete();
+                        planner.new_dependency(delete);
+                    } else {
+                        planner.plan_delete_previous_owner(belongs_to, pair, source);
+                    }
                 });
             }
         }
@@ -580,6 +599,66 @@ impl LowerStatement<'_, '_> {
                 source.set_source_field(fk_field.source, stmt::Expr::null());
             }
         }
+    }
+
+    /// Delete the owners (`pair`'s model) that lose their required `has_one`
+    /// because the source rows are re-pointed or deleted.
+    ///
+    /// The owners still referenced by the source rows are read before the
+    /// source statement runs, and deleted after it: deleting them first
+    /// would remove rows the source still references, which a database
+    /// foreign key constraint rejects, and selecting them after would find
+    /// the new owners instead.
+    fn plan_delete_previous_owner(
+        &mut self,
+        belongs_to: &app::BelongsTo,
+        pair: &Field,
+        source: &mut dyn RelationSource,
+    ) {
+        let fk = &belongs_to.foreign_key.fields;
+        let key = |exprs: Vec<stmt::Expr>| {
+            if exprs.len() == 1 {
+                exprs.into_iter().next().unwrap()
+            } else {
+                stmt::Expr::record(exprs)
+            }
+        };
+
+        let mut previous = source.selection(1);
+        previous.body.as_select_mut_unwrap().returning = stmt::Returning::Project(key(fk
+            .iter()
+            .map(|fk_field| stmt::Expr::ref_self_field(fk_field.source))
+            .collect()));
+
+        let delete = stmt::Query::new_select(
+            pair.id.model,
+            stmt::Expr::in_list(
+                key(fk
+                    .iter()
+                    .map(|fk_field| stmt::Expr::ref_self_field(fk_field.target))
+                    .collect()),
+                stmt::Expr::stmt(previous),
+            ),
+        )
+        .delete();
+
+        let current = self.scope_stmt_id();
+        let delete = self.new_dependency(delete);
+
+        // The read of the previous owners is the delete's sub-statement. Run
+        // it before the source statement, and the delete after.
+        let reads: Vec<_> = self.state.hir[delete]
+            .args
+            .iter()
+            .filter_map(|arg| match arg {
+                hir::Arg::Sub { stmt_id, .. } => Some(*stmt_id),
+                _ => None,
+            })
+            .collect();
+        for read in reads {
+            self.curr_stmt_info().add_dep(read, hir::DepKind::Statement);
+        }
+        self.order_stmt_after_ancestor(delete, current);
     }
 
     fn plan_mut_belongs_to_associate(
@@ -603,7 +682,7 @@ impl LowerStatement<'_, '_> {
                 // passed it. This is necessary because of the 1-1 relation
                 // mapping.
                 if field.nullable {
-                    lower.relation_step(field, |planner| {
+                    lower.relation_step_as(field, pair_id, |planner| {
                         assert!(expr.is_value());
 
                         let scope = stmt::Query::new_select(
@@ -876,6 +955,30 @@ impl LowerStatement<'_, '_> {
         }
 
         self.state.relations.push(field.id);
+        f(self);
+        self.state.relations.pop();
+    }
+
+    /// Like [`Self::relation_step`] for `field`, but the nested statements
+    /// see the step as taken from `side`.
+    ///
+    /// Used when a `belongs_to` takes a target whose required `has_one`
+    /// currently points elsewhere: that other row is detached, and the
+    /// target is about to get the source as its new pair, so the detach
+    /// must not delete the target for losing its current one.
+    fn relation_step_as(
+        &mut self,
+        field: &Field,
+        side: FieldId,
+        f: impl FnOnce(&mut LowerStatement),
+    ) {
+        if let Some(pair) = field.pair()
+            && self.state.relations.last().copied() == Some(pair)
+        {
+            return;
+        }
+
+        self.state.relations.push(side);
         f(self);
         self.state.relations.pop();
     }
