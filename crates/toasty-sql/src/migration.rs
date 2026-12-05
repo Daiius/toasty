@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::HashSet};
 use toasty_core::{
     driver::{Capability, Dialect},
     schema::{
-        db::{Column, Migration, Schema, Table, TableId, Type, TypeEnum},
+        db::{Column, Migration, Schema, Table, TableId, TableOrder, Type, TypeEnum},
         diff,
     },
 };
@@ -146,49 +146,47 @@ impl<'a> MigrationStatement<'a> {
             }
         }
 
+        // Drop changed or removed foreign keys before anything else: a
+        // constraint may reference a column or table that is about to be
+        // altered or dropped.
+        if capability.foreign_keys {
+            for table in schema_diff.tables() {
+                let diff::Table::Alter {
+                    previous,
+                    foreign_keys,
+                    ..
+                } = table
+                else {
+                    continue;
+                };
+                for item in foreign_keys {
+                    let (diff::ForeignKey::Drop(fk) | diff::ForeignKey::Alter { previous: fk, .. }) =
+                        item
+                    else {
+                        continue;
+                    };
+                    result.push(Self::new(
+                        Statement::alter_table_drop_foreign_key(&previous.name, fk),
+                        Cow::Borrowed(schema_diff.previous()),
+                    ));
+                }
+            }
+        }
+
+        let mut drops_emitted = false;
+
         for table in schema_diff.tables().iter() {
             match table {
-                diff::Table::Create(table) => {
-                    result.push(Self::new(
-                        Statement::create_table(table, capability),
-                        Cow::Borrowed(schema_diff.next()),
-                    ));
-                    if capability.schema_comments.table
-                        && let Some(comment) = table.comment.as_deref()
-                    {
-                        result.push(Self::new(
-                            Statement::set_table_comment(table.name.as_str(), Some(comment)),
-                            Cow::Borrowed(schema_diff.next()),
-                        ));
-                    }
-                    if capability.schema_comments.column {
-                        for column in &table.columns {
-                            if column.comment.is_some() {
-                                result.push(Self::new(
-                                    Statement::set_column_comment(
-                                        table.name.as_str(),
-                                        column,
-                                        capability,
-                                    ),
-                                    Cow::Borrowed(schema_diff.next()),
-                                ));
-                            }
-                        }
-                    }
-                    for index in &table.indices {
-                        if index.primary_key {
-                            continue; // PK indices are created as part of CREATE TABLE
-                        }
-                        result.push(Self::new(
-                            Statement::create_index(index),
-                            Cow::Borrowed(schema_diff.next()),
-                        ));
+                // Created after every drop and alter, in dependency order.
+                diff::Table::Create(_) => {}
+                diff::Table::Drop(_) => {
+                    // All drops go out together, at the position of the
+                    // first one, so they can be ordered by dependency.
+                    if !drops_emitted {
+                        drops_emitted = true;
+                        Self::emit_drop_tables(&mut result, schema_diff, capability);
                     }
                 }
-                diff::Table::Drop(table) => result.push(Self::new(
-                    Statement::drop_table(table),
-                    Cow::Borrowed(schema_diff.previous()),
-                )),
                 diff::Table::Alter {
                     previous,
                     next,
@@ -296,7 +294,129 @@ impl<'a> MigrationStatement<'a> {
                 }
             }
         }
+        Self::emit_create_tables(&mut result, schema_diff, capability);
+
+        // Add new or changed foreign keys last, once every column and table
+        // they reference exists.
+        if capability.foreign_keys {
+            for table in schema_diff.tables() {
+                let diff::Table::Alter {
+                    next, foreign_keys, ..
+                } = table
+                else {
+                    continue;
+                };
+                for item in foreign_keys {
+                    let (diff::ForeignKey::Create(fk) | diff::ForeignKey::Alter { next: fk, .. }) =
+                        item
+                    else {
+                        continue;
+                    };
+                    result.push(Self::new(
+                        Statement::alter_table_add_foreign_key(&next.name, fk),
+                        Cow::Borrowed(schema_diff.next()),
+                    ));
+                }
+            }
+        }
+
         result
+    }
+
+    /// Drops every table removed by the diff, referencing tables first.
+    fn emit_drop_tables(
+        result: &mut Vec<Self>,
+        schema_diff: &'a diff::Schema<'a>,
+        capability: &Capability,
+    ) {
+        let dropped = schema_diff.tables().iter().filter_map(|item| match item {
+            diff::Table::Drop(table) => Some(*table),
+            _ => None,
+        });
+        let order = TableOrder::new(dropped);
+
+        // Constraints in a cycle among dropped tables would block every
+        // DROP TABLE; remove them first.
+        if capability.foreign_keys {
+            for (table, fk) in &order.deferred {
+                result.push(Self::new(
+                    Statement::alter_table_drop_foreign_key(&table.name, fk),
+                    Cow::Borrowed(schema_diff.previous()),
+                ));
+            }
+        }
+
+        for table in order.tables.iter().rev() {
+            result.push(Self::new(
+                Statement::drop_table(table),
+                Cow::Borrowed(schema_diff.previous()),
+            ));
+        }
+    }
+
+    /// Creates every table added by the diff, referenced tables first.
+    /// Foreign keys that close a cycle are added after all tables exist.
+    fn emit_create_tables(
+        result: &mut Vec<Self>,
+        schema_diff: &'a diff::Schema<'a>,
+        capability: &Capability,
+    ) {
+        let mut created: Vec<&Table> = schema_diff
+            .tables()
+            .iter()
+            .filter_map(|item| match item {
+                diff::Table::Create(table) => Some(*table),
+                _ => None,
+            })
+            .collect();
+        // The diff yields creates in hash order; sort for stable output.
+        created.sort_by_key(|table| table.id.0);
+        let order = TableOrder::new(created);
+
+        for table in &order.tables {
+            result.push(Self::new(
+                Statement::create_table_without(table, capability, |fk| {
+                    order.is_deferred(table, fk)
+                }),
+                Cow::Borrowed(schema_diff.next()),
+            ));
+            if capability.schema_comments.table
+                && let Some(comment) = table.comment.as_deref()
+            {
+                result.push(Self::new(
+                    Statement::set_table_comment(table.name.as_str(), Some(comment)),
+                    Cow::Borrowed(schema_diff.next()),
+                ));
+            }
+            if capability.schema_comments.column {
+                for column in &table.columns {
+                    if column.comment.is_some() {
+                        result.push(Self::new(
+                            Statement::set_column_comment(table.name.as_str(), column, capability),
+                            Cow::Borrowed(schema_diff.next()),
+                        ));
+                    }
+                }
+            }
+            for index in &table.indices {
+                if index.primary_key {
+                    continue; // PK indices are created as part of CREATE TABLE
+                }
+                result.push(Self::new(
+                    Statement::create_index(index),
+                    Cow::Borrowed(schema_diff.next()),
+                ));
+            }
+        }
+
+        if capability.foreign_keys {
+            for (table, fk) in &order.deferred {
+                result.push(Self::new(
+                    Statement::alter_table_add_foreign_key(&table.name, fk),
+                    Cow::Borrowed(schema_diff.next()),
+                ));
+            }
+        }
     }
 
     fn emit_table_recreation(

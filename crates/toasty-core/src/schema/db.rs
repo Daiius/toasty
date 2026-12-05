@@ -13,6 +13,7 @@
 //! | [`Table`] | A single database table with columns, indices, and a primary key |
 //! | [`Column`] | A column within a table, including its name, type, and constraints |
 //! | [`Index`] | A database index over one or more columns |
+//! | [`ForeignKeyConstraint`] | A `FOREIGN KEY` constraint referencing another table |
 //! | [`Type`] | Database storage type (e.g. `Integer(4)`, `Text`, `VarChar(255)`) |
 //! | [`PrimaryKey`] | The primary key definition for a table |
 //! | [`Migration`] | A SQL migration generated from a schema diff |
@@ -21,6 +22,9 @@
 
 mod column;
 pub use column::{Column, ColumnId};
+
+mod foreign_key;
+pub use foreign_key::{ForeignKeyConstraint, ReferentialAction, TableOrder};
 
 mod index;
 pub use index::{Index, IndexColumn, IndexId, IndexOp, IndexScope};

@@ -1,5 +1,7 @@
 use super::{Expand, util};
-use crate::model::schema::{AutoStrategy, Column, FieldTy, ModelKind, Name, UuidVersion};
+use crate::model::schema::{
+    AutoStrategy, Column, FieldTy, FkAction, ModelKind, Name, ReferentialAction, UuidVersion,
+};
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
@@ -83,6 +85,53 @@ impl Expand<'_> {
                 #model
             }
         }
+    }
+
+    /// Expands the `constraint` of an `app::ForeignKey` from the
+    /// `foreign_key(...)` option. A `set_null` action also emits a
+    /// compile-time check that every key field is nullable.
+    fn expand_fk_constraint(&self, rel: &crate::model::schema::BelongsTo) -> TokenStream {
+        let toasty = &self.toasty;
+
+        let Some(actions) = &rel.constraint.actions else {
+            return quote!(None);
+        };
+
+        let mut checks = vec![];
+        for (option, action) in actions.iter() {
+            if action.kind != ReferentialAction::SetNull {
+                continue;
+            }
+            let Some(ident) = &action.ident else { continue };
+            for fk_field in &rel.foreign_key {
+                let field = &self.model.fields[fk_field.source];
+                let FieldTy::Primitive(key_ty) = &field.ty else {
+                    continue;
+                };
+                let message = format!(
+                    "`{option} = set_null` requires a nullable foreign key column, but `{}` is not nullable",
+                    field.name.ident,
+                );
+                checks.push(quote_spanned! { ident.span() =>
+                    const _: () = assert!(<#key_ty as #toasty::Field>::NULLABLE, #message);
+                });
+            }
+        }
+
+        let action = |action: &FkAction| {
+            let variant = syn::Ident::new(action.kind.variant(), proc_macro2::Span::call_site());
+            quote!(#toasty::core::schema::db::ReferentialAction::#variant)
+        };
+        let on_delete = action(&actions.on_delete);
+        let on_update = action(&actions.on_update);
+
+        quote! {{
+            #( #checks )*
+            Some(#toasty::core::schema::app::ForeignKeyActions {
+                on_delete: #on_delete,
+                on_update: #on_update,
+            })
+        }}
     }
 
     fn expand_model_fields(&self) -> TokenStream {
@@ -184,11 +233,14 @@ impl Expand<'_> {
                         }
                     });
 
+                    let constraint = self.expand_fk_constraint(rel);
+
                     nullable = quote!(<#ty as #toasty::RelationOneField>::NULLABLE);
                     deferred = quote!(<#ty as #toasty::RelationOneField>::DEFERRED);
                     field_ty = quote!(<#ty as #toasty::RelationOneField>::belongs_to_relation_field_ty(
                         #toasty::core::schema::app::ForeignKey {
                             fields: vec![ #( #fk_fields ),* ],
+                            constraint: #constraint,
                         },
                     ));
                 }

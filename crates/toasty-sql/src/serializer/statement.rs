@@ -52,9 +52,37 @@ impl ToSql for ColumnsWithConstraints<'_> {
         }
 
         match &self.0.primary_key {
-            Some(pk) if trailing_pk => fmt!(f, "\n    PRIMARY KEY " pk "\n"),
-            _ => fmt!(f, "\n"),
+            Some(pk) if trailing_pk => fmt!(f, "\n    PRIMARY KEY " pk),
+            _ => {}
         }
+
+        for foreign_key in &self.0.foreign_keys {
+            fmt!(f, ",\n    " foreign_key);
+        }
+
+        fmt!(f, "\n");
+    }
+}
+
+/// `CONSTRAINT "name" FOREIGN KEY (...) REFERENCES "table" (...) ON DELETE ...
+/// ON UPDATE ...`, with column and table names resolved against the
+/// serializer's schema.
+impl ToSql for &db::ForeignKeyConstraint {
+    fn to_sql(self, f: &mut super::Formatter<'_>) {
+        let columns = Comma(self.columns.iter().map(|c| f.serializer.column_name(*c)));
+        let references = Comma(
+            self.references_columns
+                .iter()
+                .map(|c| f.serializer.column_name(*c)),
+        );
+        let references_table = f.serializer.table_name(self.references_table);
+
+        fmt!(
+            f,
+            "CONSTRAINT " Ident(&self.name) " FOREIGN KEY (" columns ") REFERENCES "
+            references_table " (" references ") ON DELETE " self.on_delete.as_sql()
+            " ON UPDATE " self.on_update.as_sql()
+        );
     }
 }
 
@@ -258,6 +286,16 @@ impl ToSql for &stmt::AlterTable {
         match &self.action {
             stmt::AlterTableAction::RenameTo(new_name) => {
                 fmt!(f, "ALTER TABLE " self.name " RENAME TO " new_name);
+            }
+            stmt::AlterTableAction::AddForeignKey(foreign_key) => {
+                fmt!(f, "ALTER TABLE " self.name " ADD " foreign_key);
+            }
+            stmt::AlterTableAction::DropForeignKey(name) => {
+                let keyword = match f.serializer.dialect {
+                    Dialect::Mysql | Dialect::MariaDb => " DROP FOREIGN KEY ",
+                    Dialect::Postgresql | Dialect::Sqlite => " DROP CONSTRAINT ",
+                };
+                fmt!(f, "ALTER TABLE " self.name keyword name);
             }
         }
     }

@@ -1,3 +1,4 @@
+mod foreign_key;
 mod table;
 
 use super::{Result, app, db, mapping};
@@ -161,6 +162,8 @@ impl Builder {
 
         builder.build_tables_from_models(&app, db)?;
         builder.index_document_columns(&app);
+        // Needs every table's columns and primary key, so it runs last.
+        builder.build_foreign_keys(&app);
 
         let schema = Schema {
             app,

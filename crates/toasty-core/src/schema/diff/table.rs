@@ -1,4 +1,4 @@
-use super::{Column, Context, Index};
+use super::{Column, Context, ForeignKey, Index};
 use crate::schema::db;
 
 use hashbrown::{HashMap, HashSet};
@@ -11,7 +11,7 @@ pub enum Table<'a> {
     Create(&'a db::Table),
     /// An existing table was dropped.
     Drop(&'a db::Table),
-    /// A table was modified (name, columns, or indices changed).
+    /// A table was modified (name, columns, indices, or foreign keys changed).
     Alter {
         /// The table definition before the change.
         previous: &'a db::Table,
@@ -21,6 +21,8 @@ pub enum Table<'a> {
         columns: Vec<Column<'a>>,
         /// Index-level changes within this table.
         indices: Vec<Index<'a>>,
+        /// Foreign-key-level changes within this table.
+        foreign_keys: Vec<ForeignKey<'a>>,
     },
 }
 
@@ -65,16 +67,19 @@ impl<'a> Table<'a> {
 
             let columns = Column::diff(cx, &previous.columns, &next.columns);
             let indices = Index::diff(cx, &previous.indices, &next.indices);
+            let foreign_keys = ForeignKey::diff(cx, &previous.foreign_keys, &next.foreign_keys);
             if previous.name != next.name
                 || previous.comment != next.comment
                 || !columns.is_empty()
                 || !indices.is_empty()
+                || !foreign_keys.is_empty()
             {
                 changes.push(Self::Alter {
                     previous,
                     next,
                     columns,
                     indices,
+                    foreign_keys,
                 });
             }
         }

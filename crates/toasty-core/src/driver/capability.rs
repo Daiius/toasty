@@ -94,6 +94,19 @@ pub struct Capability {
     /// with `unsupported_feature` before anything is written.
     pub delete_count: bool,
 
+    /// SQL: whether the schema includes `FOREIGN KEY` constraints derived
+    /// from `#[belongs_to]` relations.
+    ///
+    /// When `false`, `#[belongs_to(foreign_key(...))]` is accepted and
+    /// ignored: no constraint appears in the database schema, in
+    /// `push_schema`, or in generated migrations.
+    ///
+    /// Only PostgreSQL enables this so far.
+    // TODO: enable for SQLite (needs `PRAGMA foreign_keys = ON` on every
+    // connection, FK changes in the table-recreation path, and #1337) and
+    // MySQL / MariaDB (`DROP FOREIGN KEY` syntax, FK columns need an index).
+    pub foreign_keys: bool,
+
     /// Whether an upsert may target the table's primary key.
     ///
     /// When `false`, the verifier returns `unsupported_feature` before
@@ -724,6 +737,7 @@ impl Capability {
         bounded_delete: true,
         native_delete_limit: false,
         delete_count: true,
+        foreign_keys: false,
         select_for_update: false,
         returning_from_insert: true,
         returning_from_update: true,
@@ -826,6 +840,7 @@ impl Capability {
         cte_with_update: true,
         bounded_delete: true,
         delete_count: true,
+        foreign_keys: true,
         sql: Some(Dialect::Postgresql),
         sql_placeholder: Some(SqlPlaceholder::DollarNumber),
         storage_types: StorageTypes::POSTGRESQL,
@@ -1008,6 +1023,9 @@ impl Capability {
         bounded_delete: false,
         native_delete_limit: false,
         delete_count: false,
+        // DynamoDB has no foreign key constraints; `foreign_key(...)` is
+        // silently ignored.
+        foreign_keys: false,
         select_for_update: false,
         returning_from_insert: false,
         returning_from_update: false,
