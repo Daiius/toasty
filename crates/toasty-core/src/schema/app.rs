@@ -43,7 +43,7 @@ mod field;
 pub use field::{Field, FieldId, FieldName, FieldPrimitive, FieldTy, SerializeFormat};
 
 mod fk;
-pub use fk::{ForeignKey, ForeignKeyField};
+pub use fk::{ForeignKey, ForeignKeyActions, ForeignKeyField};
 
 mod index;
 pub use index::{Index, IndexField, IndexId};

@@ -713,6 +713,7 @@ mod tests {
                 },
             },
             indices: vec![],
+            foreign_keys: vec![],
         }
     }
 

@@ -42,6 +42,7 @@ fn make_table(comment: Option<&str>, columns: Vec<Column>) -> Table {
         },
         columns,
         indices: vec![],
+        foreign_keys: vec![],
     }
 }
 

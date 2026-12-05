@@ -1793,7 +1793,7 @@ fn single_leaf_primitive(field: &mapping::Field) -> Option<&mapping::FieldPrimit
 /// share a long prefix produce different suffixes. `DefaultHasher` is
 /// intentionally avoided — it is unstable across Rust versions and would
 /// churn migration snapshots.
-fn truncate_identifier(name: String, limit: usize) -> String {
+pub(super) fn truncate_identifier(name: String, limit: usize) -> String {
     if name.len() <= limit {
         return name;
     }

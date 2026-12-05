@@ -2,7 +2,7 @@ mod auto;
 pub(crate) use auto::{AutoStrategy, UuidVersion};
 
 mod belongs_to;
-pub(crate) use belongs_to::BelongsTo;
+pub(crate) use belongs_to::{BelongsTo, FkAction, ReferentialAction};
 
 mod error;
 pub(crate) use error::ErrorSet;

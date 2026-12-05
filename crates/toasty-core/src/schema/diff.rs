@@ -16,12 +16,14 @@
 //! ```
 
 mod column;
+mod foreign_key;
 mod index;
 mod schema;
 mod table;
 mod ty;
 
 pub use column::Column;
+pub use foreign_key::ForeignKey;
 pub use index::Index;
 pub use schema::Schema;
 pub use table::Table;

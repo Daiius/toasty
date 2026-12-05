@@ -47,6 +47,7 @@ fn users_schema() -> db::Schema {
                 },
             },
             indices: vec![],
+            foreign_keys: vec![],
         }],
     }
 }

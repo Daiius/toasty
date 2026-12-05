@@ -422,6 +422,7 @@ mod tests {
                 },
                 columns: vec![column(0, "id", None), column(1, "email", column_comment)],
                 indices: vec![],
+                foreign_keys: vec![],
             }],
         }
     }

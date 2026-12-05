@@ -436,13 +436,27 @@ impl Connection {
         )))
     }
 
-    /// Creates a table.
+    /// Creates a table, declaring its foreign keys inline.
+    ///
+    /// Every table the foreign keys reference must already exist.
     pub async fn create_table(&mut self, schema: &db::Schema, table: &Table) -> Result<()> {
+        self.create_table_without(schema, table, |_| false).await
+    }
+
+    /// Creates a table, leaving out the foreign keys for which `skip`
+    /// returns `true`.
+    async fn create_table_without(
+        &mut self,
+        schema: &db::Schema,
+        table: &Table,
+        skip: impl Fn(&db::ForeignKeyConstraint) -> bool,
+    ) -> Result<()> {
         let serializer = sql::Serializer::postgresql(schema);
 
-        let sql = serializer.serialize(&sql::Statement::create_table(
+        let sql = serializer.serialize(&sql::Statement::create_table_without(
             table,
             &Capability::POSTGRESQL,
+            skip,
         ));
 
         self.client
@@ -574,9 +588,25 @@ impl toasty_core::driver::Connection for Connection {
             }
         }
 
-        for table in &schema.db.tables {
+        // Referenced tables first, so foreign keys can be declared inline.
+        let order = db::TableOrder::new(&schema.db.tables);
+
+        for table in &order.tables {
             tracing::debug!(table = %table.name, "creating table");
-            self.create_table(&schema.db, table).await?;
+            self.create_table_without(&schema.db, table, |fk| order.is_deferred(table, fk))
+                .await?;
+        }
+
+        // Foreign keys that close a cycle between tables.
+        for (table, fk) in &order.deferred {
+            let sql = serializer.serialize(&sql::Statement::alter_table_add_foreign_key(
+                &table.name,
+                fk,
+            ));
+            self.client
+                .execute(&sql, &[])
+                .await
+                .map_err(classify_pg_error)?;
         }
         Ok(())
     }

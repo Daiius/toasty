@@ -662,6 +662,8 @@ impl Expand<'_> {
         quote! {
             #toasty::core::schema::app::ForeignKey {
                 fields: vec![ #( #fk_fields ),* ],
+                // No database constraint for relations inside an embed.
+                constraint: None,
             }
         }
     }

@@ -1,4 +1,4 @@
-use super::{Column, ColumnId, Index, IndexId, PrimaryKey};
+use super::{Column, ColumnId, ForeignKeyConstraint, Index, IndexId, PrimaryKey};
 use crate::stmt;
 
 use std::fmt;
@@ -38,6 +38,16 @@ pub struct Table {
 
     /// Secondary indices on this table.
     pub indices: Vec<Index>,
+
+    /// `FOREIGN KEY` constraints declared by this table.
+    ///
+    /// Empty unless the driver supports foreign key constraints. Snapshots
+    /// written before foreign keys existed omit the field.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub foreign_keys: Vec<ForeignKeyConstraint>,
 }
 
 /// Uniquely identifies a table within a [`Schema`](super::Schema).
@@ -104,6 +114,7 @@ impl Table {
                 },
             },
             indices: vec![],
+            foreign_keys: vec![],
         }
     }
 }

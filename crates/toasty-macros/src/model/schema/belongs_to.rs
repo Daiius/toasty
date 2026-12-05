@@ -7,6 +7,68 @@ pub(crate) struct BelongsTo {
 
     /// Foreign key
     pub(crate) foreign_key: Vec<ForeignKeyField>,
+
+    /// Database constraint requested with `foreign_key(...)`.
+    pub(crate) constraint: FkConstraint,
+}
+
+/// The `foreign_key(...)` option of `#[belongs_to]`.
+#[derive(Debug)]
+pub(crate) struct FkConstraint {
+    /// `None` for `foreign_key(disabled)`.
+    pub(crate) actions: Option<FkActions>,
+
+    /// The `foreign_key` path, when the option was written explicitly.
+    pub(crate) attr: Option<syn::Path>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FkActions {
+    pub(crate) on_delete: FkAction,
+    pub(crate) on_update: FkAction,
+}
+
+/// One referential action, with the identifier it was parsed from (for
+/// error spans). `ident` is `None` for the implicit `restrict` default.
+#[derive(Debug, Default)]
+pub(crate) struct FkAction {
+    pub(crate) kind: ReferentialAction,
+    pub(crate) ident: Option<syn::Ident>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReferentialAction {
+    #[default]
+    Restrict,
+    Cascade,
+    SetNull,
+    SetDefault,
+    NoAction,
+}
+
+impl ReferentialAction {
+    /// The variant name of `toasty_core::schema::db::ReferentialAction`.
+    pub(crate) fn variant(self) -> &'static str {
+        match self {
+            Self::Restrict => "Restrict",
+            Self::Cascade => "Cascade",
+            Self::SetNull => "SetNull",
+            Self::SetDefault => "SetDefault",
+            Self::NoAction => "NoAction",
+        }
+    }
+}
+
+impl FkActions {
+    /// The actions with their option name (`on_delete` / `on_update`), for
+    /// validation messages.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &FkAction)> {
+        [
+            ("on_delete", &self.on_delete),
+            ("on_update", &self.on_update),
+        ]
+        .into_iter()
+    }
 }
 
 impl BelongsTo {
@@ -18,6 +80,10 @@ impl BelongsTo {
     ) -> syn::Result<Self> {
         let mut fk_sources: Option<Vec<syn::Ident>> = None;
         let mut fk_targets: Option<Vec<syn::Ident>> = None;
+        let mut constraint = FkConstraint {
+            actions: Some(FkActions::default()),
+            attr: None,
+        };
 
         // `#[belongs_to]` with no arguments infers both `key` and `references`;
         // only parse nested meta when arguments are actually present.
@@ -39,8 +105,14 @@ impl BelongsTo {
                     }
                     fk_targets = Some(parse_idents(&meta)?);
                     Ok(())
+                } else if meta.path.is_ident("foreign_key") {
+                    if constraint.attr.is_some() {
+                        return Err(meta.error("`foreign_key` specified more than once"));
+                    }
+                    constraint = parse_foreign_key(&meta)?;
+                    Ok(())
                 } else {
-                    Err(meta.error("expected `key` or `references`"))
+                    Err(meta.error("expected `key`, `references`, or `foreign_key`"))
                 }
             })?;
         }
@@ -123,8 +195,115 @@ impl BelongsTo {
         Ok(Self {
             ty: ty.clone(),
             foreign_key,
+            constraint,
         })
     }
+}
+
+/// Parses `foreign_key`, `foreign_key(disabled)`, `foreign_key(on_action = ..)`
+/// or `foreign_key(on_delete = .., on_update = ..)`.
+fn parse_foreign_key(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<FkConstraint> {
+    let attr = Some(meta.path.clone());
+
+    // Bare `foreign_key`: the default constraint, spelled out.
+    if !meta.input.peek(syn::token::Paren) {
+        return Ok(FkConstraint {
+            actions: Some(FkActions::default()),
+            attr,
+        });
+    }
+
+    let mut disabled: Option<syn::Path> = None;
+    let mut on_action: Option<FkAction> = None;
+    let mut on_delete: Option<FkAction> = None;
+    let mut on_update: Option<FkAction> = None;
+
+    meta.parse_nested_meta(|meta| {
+        let slot = if meta.path.is_ident("disabled") {
+            if disabled.is_some() {
+                return Err(meta.error("`disabled` specified more than once"));
+            }
+            disabled = Some(meta.path.clone());
+            return Ok(());
+        } else if meta.path.is_ident("on_action") {
+            &mut on_action
+        } else if meta.path.is_ident("on_delete") {
+            &mut on_delete
+        } else if meta.path.is_ident("on_update") {
+            &mut on_update
+        } else {
+            return Err(meta.error(
+                "expected `disabled`, `on_delete`, `on_update`, or `on_action`",
+            ));
+        };
+
+        if slot.is_some() {
+            return Err(meta.error(format!(
+                "`{}` specified more than once",
+                meta.path.get_ident().unwrap()
+            )));
+        }
+
+        let ident: syn::Ident = meta.value()?.parse()?;
+        let kind = match ident.to_string().as_str() {
+            "restrict" => ReferentialAction::Restrict,
+            "cascade" => ReferentialAction::Cascade,
+            "set_null" => ReferentialAction::SetNull,
+            "set_default" => ReferentialAction::SetDefault,
+            "no_action" => ReferentialAction::NoAction,
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &ident,
+                    "expected one of: `restrict`, `cascade`, `set_null`, `set_default`, `no_action`",
+                ));
+            }
+        };
+        *slot = Some(FkAction {
+            kind,
+            ident: Some(ident),
+        });
+        Ok(())
+    })?;
+
+    if let Some(disabled) = disabled {
+        if on_action.is_some() || on_delete.is_some() || on_update.is_some() {
+            return Err(syn::Error::new_spanned(
+                disabled,
+                "`foreign_key(disabled)` cannot be combined with referential actions",
+            ));
+        }
+        return Ok(FkConstraint {
+            actions: None,
+            attr,
+        });
+    }
+
+    let actions = match on_action {
+        Some(action) => {
+            if on_delete.is_some() || on_update.is_some() {
+                return Err(syn::Error::new_spanned(
+                    action.ident.as_ref().unwrap(),
+                    "`on_action` cannot be combined with `on_delete` or `on_update`",
+                ));
+            }
+            FkActions {
+                on_delete: FkAction {
+                    kind: action.kind,
+                    ident: action.ident.clone(),
+                },
+                on_update: action,
+            }
+        }
+        None => FkActions {
+            on_delete: on_delete.unwrap_or_default(),
+            on_update: on_update.unwrap_or_default(),
+        },
+    };
+
+    Ok(FkConstraint {
+        actions: Some(actions),
+        attr,
+    })
 }
 
 fn parse_idents(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Vec<syn::Ident>> {

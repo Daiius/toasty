@@ -89,6 +89,7 @@ fn make_table(id: usize, name: &str, cols: &[(&str, bool)]) -> Table {
             },
         },
         indices: vec![],
+        foreign_keys: vec![],
     }
 }
 

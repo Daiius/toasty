@@ -48,6 +48,7 @@ fn make_table(id: usize, name: &str, columns: Vec<Column>, indices: Vec<Index>) 
             },
         },
         indices,
+        foreign_keys: vec![],
     }
 }
 

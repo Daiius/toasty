@@ -59,6 +59,7 @@ fn db_schema(col_types: &[(Type, &str)]) -> Schema {
                 },
             },
             indices: vec![],
+            foreign_keys: vec![],
         }],
     }
 }

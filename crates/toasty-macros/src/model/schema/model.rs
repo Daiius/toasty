@@ -1,6 +1,6 @@
 use super::{
     Column, ColumnType, ErrorSet, Field, FieldTy, Index, IndexField, IndexScope, ModelAttr, Name,
-    PrimaryKey, Variant, VariantValue,
+    PrimaryKey, ReferentialAction, Variant, VariantValue,
 };
 use heck::ToSnakeCase;
 
@@ -241,6 +241,38 @@ impl Model {
                     fields.push(field);
                 }
                 Err(err) => errs.push(err),
+            }
+        }
+
+        // `foreign_key(on_delete = set_default)` needs a default to set.
+        // (`set_null` on a non-nullable key is checked at compile time by the
+        // generated schema code, which can see through type aliases.)
+        for field in &fields {
+            let FieldTy::BelongsTo(rel) = &field.ty else {
+                continue;
+            };
+            let Some(actions) = &rel.constraint.actions else {
+                continue;
+            };
+            for (option, action) in actions.iter() {
+                if action.kind != ReferentialAction::SetDefault {
+                    continue;
+                }
+                let missing_default = rel.foreign_key.iter().any(|fk_field| {
+                    fields
+                        .iter()
+                        .find(|f| f.id == fk_field.source)
+                        .is_some_and(|f| f.attrs.default_expr.is_none())
+                });
+                if missing_default && let Some(ident) = &action.ident {
+                    errs.push(syn::Error::new_spanned(
+                        ident,
+                        format!(
+                            "`{option} = set_default` requires a default value on the \
+                             foreign key column; add `#[default(...)]` to the key field"
+                        ),
+                    ));
+                }
             }
         }
 
@@ -536,6 +568,14 @@ impl Model {
                 if let FieldTy::BelongsTo(rel) = &mut field.ty {
                     for fk_field in &mut rel.foreign_key {
                         fk_field.source += variant_base;
+                    }
+                    // TODO: database constraints for embedded relations.
+                    if let Some(attr) = &rel.constraint.attr {
+                        errs.push(syn::Error::new_spanned(
+                            attr,
+                            "`foreign_key` is not supported on a `belongs_to` inside an \
+                             embedded enum; no database constraint is created for it",
+                        ));
                     }
                 }
                 all_fields.push(field);

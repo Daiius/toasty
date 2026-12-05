@@ -1,0 +1,5 @@
+error: `on_action` cannot be combined with `on_delete` or `on_update`
+  --> tests/ui/belongs_to_fk_on_action_with_on_delete.rs:18:74
+   |
+18 |     #[belongs_to(key = user_id, references = id, foreign_key(on_action = cascade, on_delete = restrict))]
+   |                                                                          ^^^^^^^
