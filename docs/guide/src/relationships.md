@@ -200,24 +200,27 @@ user: toasty::Deferred<Option<User>>,
 
 A post can exist without a user. The `user_id` column allows `NULL`.
 
-This distinction matters beyond just data modeling — it determines what happens
-when a relationship is broken, as the next section explains.
+This distinction matters when a relationship is broken by unlinking a child
+(see below). What happens when a parent is *deleted* is declared separately,
+on the `belongs_to`.
 
-## Data consistency on delete and unlink
+## Deleting a parent: `on_delete`
 
-When you delete a parent record or disassociate a child, Toasty automatically
-maintains consistency based on the foreign key's nullability:
+Each `#[belongs_to]` declares what deleting the referenced record does to the
+records that reference it, with `foreign_key(on_delete = ..)`:
 
-| Action | FK is required (`u64`) | FK is optional (`Option<u64>`) |
-|---|---|---|
-| Delete parent | Child is **deleted** | Child stays, FK set to `NULL` |
-| Unset relation (e.g., `update().profile(None)`) | Child is **deleted** | Child stays, FK set to `NULL` |
-| Delete child | Parent is unaffected | Parent is unaffected |
+| `on_delete` | Effect on the referencing records |
+|---|---|
+| `restrict` (default) | The delete fails while any record references the parent |
+| `no_action` | Same as `restrict` (the database may defer the check to the end of the statement) |
+| `cascade` | They are deleted too |
+| `set_null` | Their foreign key is set to `NULL` (requires `Option<_>` key fields) |
+| `set_default` | Their foreign key is set to the key field's `#[default(..)]` |
 
-The logic: a required foreign key means the child cannot exist without its
-parent. If the parent goes away, the child must go too. An optional foreign key
-means the child can stand on its own, so Toasty sets the FK to `NULL` and leaves
-the child in place.
+When nothing is declared, the action is `restrict`: Toasty never deletes or
+detaches records behind your back. Declaring a `has_many` or `has_one` on the
+parent does not change this; delete the children yourself first, or declare
+the action you want.
 
 ```rust
 # use toasty::Model;
@@ -229,18 +232,38 @@ the child in place.
 #     name: String,
 #     #[has_many]
 #     posts: toasty::Deferred<Vec<Post>>,
+#     #[has_many]
+#     comments: toasty::Deferred<Vec<Comment>>,
 # }
-# #[derive(Debug, toasty::Model)]
-# struct Post {
-#     #[key]
-#     #[auto]
-#     id: u64,
-#     #[index]
-#     user_id: u64,
-#     #[belongs_to(key = user_id, references = id)]
-#     user: toasty::Deferred<User>,
-#     title: String,
-# }
+#[derive(Debug, toasty::Model)]
+struct Post {
+    #[key]
+    #[auto]
+    id: u64,
+
+    #[index]
+    user_id: u64,
+
+    // Deleting the user deletes their posts.
+    #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+    user: toasty::Deferred<User>,
+
+    title: String,
+}
+
+#[derive(Debug, toasty::Model)]
+struct Comment {
+    #[key]
+    #[auto]
+    id: u64,
+
+    #[index]
+    user_id: Option<u64>,
+
+    // Deleting the user keeps their comments, without an author.
+    #[belongs_to(key = user_id, references = id, foreign_key(on_delete = set_null))]
+    user: toasty::Deferred<Option<User>>,
+}
 # async fn __example(mut db: toasty::Db) -> toasty::Result<()> {
 let user = toasty::create!(User {
     name: "Alice",
@@ -250,9 +273,6 @@ let user = toasty::create!(User {
 .await?;
 
 let posts = user.posts().exec(&mut db).await?;
-assert_eq!(1, posts.len());
-
-// user_id is required (u64), so deleting the user deletes the post too
 user.delete().exec(&mut db).await?;
 
 assert!(Post::get_by_id(&mut db, &posts[0].id).await.is_err());
@@ -260,23 +280,80 @@ assert!(Post::get_by_id(&mut db, &posts[0].id).await.is_err());
 # }
 ```
 
-If `user_id` were `Option<u64>` instead, the post would survive the deletion
-with `user_id` set to `None`.
+A `restrict` or `no_action` violation returns an error for which
+`Error::is_foreign_key_violation()` is `true`, and nothing is deleted. The
+error kind is the same whether the database or Toasty detected it.
 
-This behavior is applied at the application level by Toasty's query engine.
-Toasty inspects the schema and generates the appropriate cascade deletes or
-null-setting updates automatically. It runs these child statements before
-deleting the parent, so it works with or without database-level constraints.
+Each level of a chain follows its own declaration: if posts cascade from users
+and comments `restrict` deletes of posts, deleting a user with a commented post
+fails.
+
+### Who carries out the action
+
+Toasty does not emulate on one database what another does natively. The
+action is carried out by whoever can do it:
+
+- **The database**, when it has the `FOREIGN KEY` constraint (PostgreSQL, see
+  [below](#database-foreign-key-constraints)). Toasty sends only the parent's
+  `DELETE`; the cascade, `SET NULL` or `RESTRICT` check, including any further
+  levels the database reaches, is the database's.
+- **Toasty's engine**, on databases without foreign key constraints (SQLite,
+  MySQL, Turso, DynamoDB) and for relations that get no constraint. Before
+  deleting the parent, it deletes or updates the referencing records, or
+  checks that none exist, following each level's declaration. The statements
+  run in one transaction.
+
+The result is the same either way. To keep it so, the engine also takes over
+on PostgreSQL in the few cases the database would differ:
+
+- `set_default`: Toasty's `#[default(..)]` is a Rust expression, not a column
+  `DEFAULT`, so the engine assigns it.
+- `set_null` on a model with a [`#[version]`](./concurrency-control.md)
+  field: the engine's update advances the version; the database's would not.
+- A `cascade` that deletes a record whose owner requires it through a
+  `has_one` (see [HasOne](./has-one.md)): the engine deletes that owner too,
+  which no foreign key does.
+
+On databases without foreign keys, the engine cannot follow a cascade that
+leads back to itself (for example `on_delete = cascade` on a self-referential
+`parent`), since the depth is unknown when the delete is planned; such a
+delete is rejected with an unsupported-feature error. The check performed by
+the engine for `restrict` is a read before the delete, so a concurrent insert
+of a referencing record between the two is not detected unless the
+transaction isolation prevents it.
+
+### `foreign_key(disabled)`
+
+`foreign_key(disabled)` turns off both the database constraint and the
+engine's action: deleting the parent leaves the referencing records as they
+are, possibly pointing at a missing record. Your application manages them.
+(A database cascade cannot reach past a disabled relation, so the engine
+could not act on it consistently either.)
+
+## Data consistency on unlink
+
+Unlinking a child from its parent, without deleting the parent, depends on
+the foreign key's nullability, not on `on_delete`:
+
+| Action | FK is required (`u64`) | FK is optional (`Option<u64>`) |
+|---|---|---|
+| Unset relation (e.g., `update().profile(None)`, `.remove()`) | Child is **deleted** | Child stays, FK set to `NULL` |
+
+A required foreign key means the child cannot exist without a parent, so an
+unlinked child is deleted. An optional foreign key lets the child stand on its
+own, so Toasty sets the FK to `NULL` and leaves the child in place.
+
+Deleting a child leaves its parent alone, with one exception: when the
+parent's `has_one` of the child is required (`HasOne<Profile>`, not
+`Option`), the parent cannot exist without it and is deleted too.
 
 ## Database foreign key constraints
 
 On PostgreSQL, every `#[belongs_to]` also creates a `FOREIGN KEY` constraint in
-the database, in `push_schema` and in generated migrations. By default the
-constraint is `ON DELETE RESTRICT ON UPDATE RESTRICT`. The constraint is named
+the database, in `push_schema` and in generated migrations, with the declared
+`on_delete` / `on_update` actions. By default the constraint is
+`ON DELETE RESTRICT ON UPDATE RESTRICT`. The constraint is named
 `fk_<table>_<key columns>`, for example `fk_posts_user_id`.
-
-Use the `foreign_key(...)` option to change the referential actions or to turn
-the constraint off:
 
 ```rust,ignore
 // ON DELETE CASCADE ON UPDATE RESTRICT
@@ -287,30 +364,24 @@ user: toasty::Deferred<User>,
 #[belongs_to(key = user_id, references = id, foreign_key(on_action = cascade))]
 user: toasty::Deferred<User>,
 
-// No database constraint; the relation works as before
+// No database constraint, and no action by Toasty
 #[belongs_to(key = user_id, references = id, foreign_key(disabled))]
 user: toasty::Deferred<User>,
 ```
 
-The actions are `restrict`, `cascade`, `set_null`, `set_default`, and
-`no_action`. `set_null` requires a nullable key field (`Option<_>`), and
-`set_default` requires `#[default(...)]` on the key field; both are checked at
-compile time. `on_action` cannot be combined with `on_delete` or `on_update`.
+`set_null` requires a nullable key field (`Option<_>`), and `set_default`
+requires `#[default(...)]` on the key field; both are checked at compile time.
+`on_action` cannot be combined with `on_delete` or `on_update`. `on_update`
+only affects the database constraint; Toasty does not change primary keys on
+its own.
 
 A constraint is only created when the referenced fields are the target's
 primary key or are covered by a unique index (`#[unique(...)]`), since the
 database requires that. Otherwise the relation keeps working without a
-constraint.
+constraint, and the engine carries out `on_delete`.
 
-> **Behavior change:** a `belongs_to` whose parent has no matching
-> `has_many`/`has_one` gets no application-level cascade (see above). With
-> the default `RESTRICT` constraint, deleting such a parent while children
-> still reference it now fails on PostgreSQL. Add a `has_many`/`has_one` on the
-> parent, choose `foreign_key(on_delete = cascade)` (or `set_null`), or use
-> `foreign_key(disabled)` to keep the previous behavior.
-
-SQLite, MySQL, Turso, and DynamoDB create no constraints yet; the
-`foreign_key(...)` option is accepted and ignored on those drivers.
+SQLite, MySQL, Turso, and DynamoDB create no constraints yet; on those drivers
+the engine carries out every declared `on_delete`.
 
 ## Choosing the right relationship type
 

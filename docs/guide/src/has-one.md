@@ -362,12 +362,23 @@ foreign key:
 
 ## Deleting behavior
 
-When you delete a parent, the behavior depends on the child's foreign key type:
+What deleting a parent does to its child is declared on the child's
+`belongs_to` with `foreign_key(on_delete = ..)`, not by the foreign key type:
 
-- **Required foreign key** (`user_id: u64`): Toasty deletes the child record,
-  since it cannot exist without a parent.
-- **Optional foreign key** (`user_id: Option<u64>`): Toasty sets the foreign key
-  to `NULL`, leaving the child record in place.
+```rust,ignore
+// Deleting the user deletes the profile.
+#[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+user: toasty::Deferred<User>,
+```
+
+Without `on_delete`, the default is `restrict`: deleting a user that still has
+a profile fails. See
+[Deleting a parent](./relationships.md#deleting-a-parent-on_delete) for every
+action.
+
+Deleting the *child* of a required `has_one` (`HasOne<Profile>`, not
+`Option`) deletes the parent as well, since the parent cannot exist without
+it.
 
 ## Multi-step relations (`via`)
 
