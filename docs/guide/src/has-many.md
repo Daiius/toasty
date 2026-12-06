@@ -230,6 +230,12 @@ When the foreign key is required, the child cannot exist without a parent, so
 Toasty deletes it. When the foreign key is optional, the child remains in the
 database with a null foreign key.
 
+Deleting the *parent* is different: it does not cascade to the children
+unless the child's `belongs_to` declares it with
+`foreign_key(on_delete = cascade)` (or `set_null`, `set_default`). By
+default (`restrict`), deleting a parent that still has children fails. See
+[Deleting a parent](./relationships.md#deleting-a-parent-on_delete).
+
 ## Scoped queries
 
 The relation accessor supports scoped queries — filtering, updating, and

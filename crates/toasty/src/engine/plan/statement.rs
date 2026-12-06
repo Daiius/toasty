@@ -368,7 +368,19 @@ impl<'a, 'b> PlanStatement<'a, 'b> {
         };
 
         // Plans a NestedMerge if one is needed
-        let output_node_id = self.plan_output_node(load_data_node_id, returning_info);
+        let mut output_node_id = self.plan_output_node(load_data_node_id, returning_info);
+
+        // A query for rows blocking a delete fails the plan when it finds
+        // any. The delete depends on this statement's output, so it runs only
+        // after the check passed.
+        if let Some(message) = &self.stmt_info.restrict {
+            let ty = self.planner.mir[output_node_id].ty().clone();
+            output_node_id = self.planner.mir.insert(mir::AssertNoRows {
+                input: output_node_id,
+                message: message.clone(),
+                ty,
+            });
+        }
 
         self.stmt_info.output.set(Some(output_node_id));
 

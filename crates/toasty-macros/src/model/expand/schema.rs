@@ -134,6 +134,38 @@ impl Expand<'_> {
         }}
     }
 
+    /// Expands the `defaults` of an `app::ForeignKey`: the key fields'
+    /// `#[default(...)]` values when `on_delete = set_default`, which the
+    /// engine assigns to referencing rows when the parent is deleted.
+    fn expand_fk_defaults(&self, rel: &crate::model::schema::BelongsTo) -> TokenStream {
+        let toasty = &self.toasty;
+
+        let set_default = rel
+            .constraint
+            .actions
+            .as_ref()
+            .is_some_and(|actions| actions.on_delete.kind == ReferentialAction::SetDefault);
+        if !set_default {
+            return quote!(vec![]);
+        }
+
+        // A missing `#[default]` is reported in `Model::from_ast`.
+        let values = rel.foreign_key.iter().filter_map(|fk_field| {
+            let field = &self.model.fields[fk_field.source];
+            let FieldTy::Primitive(ty) = &field.ty else {
+                return None;
+            };
+            let expr = field.attrs.default_expr.as_ref()?;
+            Some(quote! {
+                #toasty::core::stmt::Expr::from(
+                    <#ty as #toasty::IntoExpr<<#ty as #toasty::Field>::ExprTarget>>::into_expr(#expr),
+                )
+            })
+        });
+
+        quote!(vec![ #( #values ),* ])
+    }
+
     fn expand_model_fields(&self) -> TokenStream {
         let toasty = &self.toasty;
         let model_ident = &self.model.ident;
@@ -234,6 +266,7 @@ impl Expand<'_> {
                     });
 
                     let constraint = self.expand_fk_constraint(rel);
+                    let defaults = self.expand_fk_defaults(rel);
 
                     nullable = quote!(<#ty as #toasty::RelationOneField>::NULLABLE);
                     deferred = quote!(<#ty as #toasty::RelationOneField>::DEFERRED);
@@ -241,6 +274,7 @@ impl Expand<'_> {
                         #toasty::core::schema::app::ForeignKey {
                             fields: vec![ #( #fk_fields ),* ],
                             constraint: #constraint,
+                            defaults: #defaults,
                         },
                     ));
                 }

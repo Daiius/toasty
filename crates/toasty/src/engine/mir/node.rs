@@ -41,6 +41,7 @@ impl Node {
     pub(crate) fn ty(&self) -> &stmt::Type {
         match &self.op {
             Operation::Alias(m) => &m.ty,
+            Operation::AssertNoRows(m) => &m.ty,
             Operation::Const(m) => &m.ty,
             Operation::DeleteByKey(m) => &m.ty,
             Operation::Eval(m) => &m.body.ret,

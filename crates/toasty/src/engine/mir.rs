@@ -1,6 +1,9 @@
 mod alias;
 pub(crate) use alias::Alias;
 
+mod assert_no_rows;
+pub(crate) use assert_no_rows::AssertNoRows;
+
 mod r#const;
 pub(crate) use r#const::Const;
 

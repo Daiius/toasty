@@ -48,7 +48,7 @@ use crate::{oid_cache::OidCache, statement_cache::StatementCache};
 ///
 /// Errors that carry a server-side `DbError` are mapped to typed
 /// variants where one exists (`SerializationFailure`,
-/// `ReadOnlyTransaction`); everything else with a `DbError` becomes
+/// `ReadOnlyTransaction`, `ForeignKeyViolation`); everything else with a `DbError` becomes
 /// `DriverOperationFailed`. Errors *without* a `DbError` are
 /// classified as `ConnectionLost`: per `tokio-postgres`, those
 /// originate from the underlying socket or protocol layer (closed
@@ -59,6 +59,13 @@ fn classify_pg_error(e: tokio_postgres::Error) -> toasty_core::Error {
         match db_err.code().code() {
             "40001" => toasty_core::Error::serialization_failure(db_err.message()),
             "25006" => toasty_core::Error::read_only_transaction(db_err.message()),
+            // `23001`: an `ON DELETE RESTRICT` constraint blocked the write.
+            // `23503`: `NO ACTION`, or a reference to a missing row. The
+            // engine raises the same kind when it checks references itself.
+            "23001" | "23503" => toasty_core::Error::foreign_key_violation(match db_err.detail() {
+                Some(detail) => format!("{}: {detail}", db_err.message()),
+                None => db_err.message().to_owned(),
+            }),
             _ => toasty_core::Error::driver_operation_failed(e),
         }
     } else {

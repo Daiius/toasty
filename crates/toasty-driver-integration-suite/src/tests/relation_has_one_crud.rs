@@ -82,7 +82,19 @@ pub async fn crud_has_one_bi_direction_optional(test: &mut Test) -> Result<()> {
 
     let profile_id = user_reloaded.profile().exec(&mut db).await?.unwrap().id;
 
-    // Delete the user
+    // `Profile::user` declares no `on_delete`, so the default `restrict`
+    // blocks deleting a user whose profile still references it.
+    let err = User::filter_by_id(user_reloaded.id)
+        .delete()
+        .exec(&mut db)
+        .await
+        .unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
+    let profile_reloaded = Profile::get_by_id(&mut db, &profile_id).await?;
+    assert_eq!(Some(user_reloaded.id), profile_reloaded.user_id);
+
+    // Once the profile is unlinked, the user can go.
+    user_reloaded.update().profile(None).exec(&mut db).await?;
     user_reloaded.delete().exec(&mut db).await?;
 
     let profile_reloaded = Profile::get_by_id(&mut db, &profile_id).await?;
@@ -117,7 +129,7 @@ pub async fn crud_has_one_required_belongs_to_optional(test: &mut Test) -> Resul
         #[unique]
         user_id: Option<uuid::Uuid>,
 
-        #[belongs_to(key = user_id, references = id)]
+        #[belongs_to(key = user_id, references = id, foreign_key(on_delete = set_null))]
         user: toasty::Deferred<Option<User>>,
 
         bio: String,
@@ -275,7 +287,7 @@ pub async fn crud_has_one_optional_belongs_to_required(test: &mut Test) -> Resul
         #[unique]
         user_id: uuid::Uuid,
 
-        #[belongs_to(key = user_id, references = id)]
+        #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
         user: toasty::Deferred<User>,
 
         bio: String,

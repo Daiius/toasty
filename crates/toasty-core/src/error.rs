@@ -12,6 +12,7 @@ mod connection_lost;
 mod connection_pool;
 mod driver_operation_failed;
 mod expression_evaluation_failed;
+mod foreign_key_violation;
 mod invalid_connection_url;
 mod invalid_driver_configuration;
 mod invalid_record_count;
@@ -32,6 +33,7 @@ use connection_lost::ConnectionLost;
 use connection_pool::ConnectionPool;
 use driver_operation_failed::DriverOperationFailed;
 use expression_evaluation_failed::ExpressionEvaluationFailed;
+use foreign_key_violation::ForeignKeyViolation;
 use invalid_connection_url::InvalidConnectionUrl;
 use invalid_driver_configuration::InvalidDriverConfiguration;
 use invalid_record_count::InvalidRecordCount;
@@ -110,6 +112,7 @@ enum ErrorKind {
     ConnectionLost(ConnectionLost),
     ConnectionPool(ConnectionPool),
     ExpressionEvaluationFailed(ExpressionEvaluationFailed),
+    ForeignKeyViolation(ForeignKeyViolation),
     InvalidConnectionUrl(InvalidConnectionUrl),
     InvalidDriverConfiguration(InvalidDriverConfiguration),
     InvalidTypeConversion(InvalidTypeConversion),
@@ -234,6 +237,7 @@ impl core::fmt::Display for ErrorKind {
             InvalidStatement(err) => core::fmt::Display::fmt(err, f),
             ReadOnlyTransaction(err) => core::fmt::Display::fmt(err, f),
             SerializationFailure(err) => core::fmt::Display::fmt(err, f),
+            ForeignKeyViolation(err) => core::fmt::Display::fmt(err, f),
             TransactionTimeout(err) => core::fmt::Display::fmt(err, f),
             UnsupportedFeature(err) => core::fmt::Display::fmt(err, f),
             ValidationFailed(err) => core::fmt::Display::fmt(err, f),

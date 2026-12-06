@@ -1,6 +1,7 @@
 mod branch;
 pub(crate) use branch::If;
 
+mod assert_no_rows;
 mod count_rows;
 
 mod delete_by_key;
@@ -174,6 +175,7 @@ impl Exec<'_> {
             // A pass-through: the response (stream included) relocates
             // between slots without buffering.
             Operation::Alias(op) => self.vars.load(op.input).await?,
+            Operation::AssertNoRows(op) => self.exec_assert_no_rows(op).await?,
             Operation::Const(op) => ExecResponse::from_rows(Rows::Value(op.value.clone())),
             Operation::CountRows(op) => self.exec_count_rows(op).await?,
             Operation::DeleteByKey(op) => self.exec_delete_by_key(op).await?,

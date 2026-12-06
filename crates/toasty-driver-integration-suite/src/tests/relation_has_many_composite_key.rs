@@ -197,8 +197,19 @@ pub async fn composite_crud_user_todos(test: &mut Test) -> Result<()> {
     let todo = Todo::get_by_user_id_and_id(&mut db, &user.id, &ids[2]).await?;
     assert_eq!(todo.title, "batch update 1");
 
-    // Deleting the parent deletes its todos
+    // `Todo::user` declares no `on_delete`: the default `restrict` blocks
+    // deleting the parent while it has todos.
     let id = user.id;
+    let err = User::filter_by_id(id)
+        .delete()
+        .exec(&mut db)
+        .await
+        .unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
+    Todo::get_by_user_id_and_id(&mut db, &id, &ids[2]).await?;
+
+    // Deleting the todos first lets the parent go.
+    user.todos().delete().exec(&mut db).await?;
     user.delete().exec(&mut db).await?;
     assert_err!(User::get_by_id(&mut db, &id).await);
     assert_err!(Todo::get_by_user_id_and_id(&mut db, &id, &ids[2]).await);
@@ -277,7 +288,7 @@ pub async fn composite_belongs_to_required(test: &mut Test) {
     assert_err!(Todo::create().title("orphan").exec(&mut db).await);
 }
 
-#[driver_test(scenario(crate::scenarios::has_many_nullable_fk))]
+#[driver_test(scenario(crate::scenarios::has_many_set_null_fk))]
 pub async fn composite_delete_when_belongs_to_optional(test: &mut Test) -> Result<()> {
     let mut db = setup(test).await;
 
@@ -841,7 +852,7 @@ pub async fn composite_crud_has_one_required(test: &mut Test) -> Result<()> {
 
         user_id: uuid::Uuid,
 
-        #[belongs_to(key = user_id, references = id)]
+        #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
         user: toasty::Deferred<User>,
 
         bio: String,

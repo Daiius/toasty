@@ -140,6 +140,22 @@ For eager loading, omit `Deferred` and keep the `Option`:
 user: Option<User>,
 ```
 
+## When the parent is deleted
+
+The `foreign_key(on_delete = ..)` option says what happens to this record
+when the record it references is deleted: `restrict` (the default: the
+delete fails), `no_action`, `cascade`, `set_null` (optional relations only),
+or `set_default`.
+
+```rust,ignore
+#[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+user: toasty::Deferred<User>,
+```
+
+On PostgreSQL the database's foreign key constraint carries the action out;
+elsewhere Toasty does. See
+[Deleting a parent](./relationships.md#deleting-a-parent-on_delete).
+
 ## Accessing the related record
 
 Call the relation method on the child instance to get the parent. The method

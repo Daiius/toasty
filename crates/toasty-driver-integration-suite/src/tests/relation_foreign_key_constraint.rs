@@ -48,9 +48,9 @@ fn position(writes: &[(&str, TableId)], kind: &str, table: TableId) -> usize {
         .unwrap_or_else(|| panic!("no {kind} of {table:?}; writes={writes:?}"))
 }
 
-/// With the default `RESTRICT`, the database rejects deleting a parent that
-/// still has children when Toasty has no `has_many` to cascade through.
-#[driver_test(requires(foreign_keys))]
+/// With the default `restrict`, deleting a parent that still has children
+/// fails, whether or not the parent declares a `has_many`.
+#[driver_test]
 pub async fn restrict_blocks_parent_delete_without_has_many(t: &mut Test) -> Result<()> {
     #[derive(Debug, toasty::Model)]
     struct Parent {
@@ -81,14 +81,12 @@ pub async fn restrict_blocks_parent_delete_without_has_many(t: &mut Test) -> Res
     .exec(&mut db)
     .await?;
 
-    assert!(
-        Parent::filter_by_id(parent.id)
-            .delete()
-            .exec(&mut db)
-            .await
-            .is_err(),
-        "RESTRICT should reject deleting a referenced parent"
-    );
+    let err = Parent::filter_by_id(parent.id)
+        .delete()
+        .exec(&mut db)
+        .await
+        .unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
     Child::filter_by_id(child.id).get(&mut db).await?;
     Parent::filter_by_id(parent.id).get(&mut db).await?;
 
@@ -131,7 +129,8 @@ pub async fn rejects_dangling_reference(t: &mut Test) -> Result<()> {
     })
     .exec(&mut db)
     .await;
-    assert!(result.is_err(), "a dangling key should be rejected");
+    let err = result.unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
     Ok(())
 }
 
@@ -250,10 +249,11 @@ pub async fn set_null_clears_optional_key(t: &mut Test) -> Result<()> {
     Ok(())
 }
 
-/// With a `has_many`, Toasty deletes the children before the parent, so the
-/// default `RESTRICT` constraint never fires.
-#[driver_test(requires(foreign_keys))]
-pub async fn app_cascade_runs_before_restrict(t: &mut Test) -> Result<()> {
+/// A `has_many` on the parent does not imply a cascade: without
+/// `on_delete`, the default `restrict` blocks deleting a parent with
+/// children, enforced by the database or by the engine.
+#[driver_test]
+pub async fn has_many_does_not_imply_cascade(t: &mut Test) -> Result<()> {
     #[derive(Debug, toasty::Model)]
     struct Parent {
         #[key]
@@ -284,8 +284,16 @@ pub async fn app_cascade_runs_before_restrict(t: &mut Test) -> Result<()> {
         .await?;
     assert_eq!(parent.children().exec(&mut db).await?.len(), 2);
 
+    let err = Parent::filter_by_id(parent.id)
+        .delete()
+        .exec(&mut db)
+        .await
+        .unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
+    assert_eq!(Child::all().exec(&mut db).await?.len(), 2);
+
+    parent.children().delete().exec(&mut db).await?;
     parent.delete().exec(&mut db).await?;
-    assert!(Child::all().exec(&mut db).await?.is_empty());
     Ok(())
 }
 

@@ -1,6 +1,9 @@
 use indexmap::IndexSet;
 use toasty_core::{
-    schema::app::{self, Field, FieldId, FieldTy},
+    schema::{
+        app::{self, Field, FieldId, FieldTy},
+        db::ReferentialAction,
+    },
     stmt,
 };
 
@@ -80,19 +83,120 @@ struct UpdateRelationSource<'a> {
 
 impl LowerStatement<'_, '_> {
     pub(super) fn plan_stmt_delete_relations(&mut self, mut stmt: &stmt::Delete) {
-        // Cascading deletes are only handled at the application level
         let Some(model) = self.expr_cx.target().as_model() else {
             return;
         };
 
-        // Handle any cascading deletes
-        for field in model.fields.iter() {
-            self.plan_mut_relation_field(
-                field,
-                Mutation::DisassociateAll { delete: true },
-                &mut stmt,
-            );
+        // Rows that reference the deleted rows: carry out each
+        // `belongs_to`'s declared `on_delete`, unless the database does.
+        let engine = self.state.engine;
+        for &belongs_to in engine.referential.incoming(model.id) {
+            let field = self.field(belongs_to);
+            self.plan_referential_action(field, &mut stmt);
         }
+
+        // The deleted rows' own `belongs_to`s: an owner whose required
+        // `has_one` points at a deleted row is deleted too.
+        for field in model.fields.iter() {
+            if field.ty.is_belongs_to() {
+                self.plan_mut_relation_field(
+                    field,
+                    Mutation::DisassociateAll { delete: true },
+                    &mut stmt,
+                );
+            }
+        }
+    }
+
+    /// Carries out the `on_delete` action of `field` (a `belongs_to` on
+    /// another model) for the rows that reference the rows `source`
+    /// deletes. Runs before the delete itself.
+    ///
+    /// Nothing is planned when the database's foreign key performs the
+    /// action (see [`Referential`](crate::engine::referential::Referential)).
+    fn plan_referential_action(&mut self, field: &Field, source: &mut dyn RelationSource) {
+        let belongs_to = field.ty.as_belongs_to_unwrap();
+        let Some(actions) = belongs_to.foreign_key.constraint else {
+            return;
+        };
+
+        if self.state.engine.referential.is_database(field.id) {
+            return;
+        }
+
+        // The rows referencing the deleted ones are the ones being deleted
+        // (an owner deleted because it lost its required `has_one`).
+        if self.state.relations.last() == Some(&field.id) {
+            return;
+        }
+
+        // Each delete is lowered up front, so an action that leads back to
+        // itself (e.g. `cascade` on a self-referential relation) would
+        // never stop. Only the database can follow such a chain.
+        if self.state.referential_actions.contains(&field.id) {
+            let model = self.schema().app.model(field.id.model);
+            self.state
+                .errors
+                .push(toasty_core::Error::unsupported_feature(format!(
+                    "`on_delete = {}` on `{}::{}` forms a cycle, which {} cannot carry \
+                     out without database foreign keys",
+                    action_name(actions.on_delete),
+                    model.name().upper_camel_case(),
+                    field.name,
+                    self.state.engine.capability.driver_name,
+                )));
+            return;
+        }
+
+        self.state.referential_actions.push(field.id);
+        // Seen from the referencing rows, the step comes through the paired
+        // `has_one` / `has_many`, so their own `belongs_to` handling does not
+        // walk back to the rows being deleted.
+        if let Some(pair) = belongs_to.pair {
+            self.state.relations.push(pair);
+        }
+
+        let scope = self.relation_pair_scope(field.id, source);
+
+        match actions.on_delete {
+            ReferentialAction::Cascade => {
+                self.new_dependency(scope.delete());
+            }
+            ReferentialAction::SetNull => {
+                let mut update = scope.update();
+                update.assignments.set(field.id, stmt::Value::Null);
+                self.new_dependency(update);
+            }
+            ReferentialAction::SetDefault => {
+                let mut update = scope.update();
+                for (fk_field, value) in belongs_to
+                    .foreign_key
+                    .fields
+                    .iter()
+                    .zip(&belongs_to.foreign_key.defaults)
+                {
+                    update.assignments.set(fk_field.source, value.clone());
+                }
+                self.new_dependency(update);
+            }
+            ReferentialAction::Restrict | ReferentialAction::NoAction => {
+                let schema = &self.schema().app;
+                let message = format!(
+                    "cannot delete `{}` rows still referenced by `{}::{}` (on_delete = {})",
+                    schema.model(belongs_to.target).name().upper_camel_case(),
+                    schema.model(field.id.model).name().upper_camel_case(),
+                    field.name,
+                    action_name(actions.on_delete),
+                );
+                let check = self.new_dependency(scope);
+                self.state.hir[check].restrict = Some(message);
+            }
+        }
+
+        if belongs_to.pair.is_some() {
+            self.state.relations.pop();
+        }
+        self.state.referential_actions.pop();
     }
 
     pub(super) fn plan_stmt_insert_relations(
@@ -1316,5 +1420,16 @@ fn relation_key_expr(foreign_key: &app::ForeignKey, expr: stmt::Expr) -> stmt::E
         key.pop().unwrap()
     } else {
         stmt::Expr::record_from_vec(key)
+    }
+}
+
+/// The `foreign_key(on_delete = ..)` spelling of `action`.
+fn action_name(action: ReferentialAction) -> &'static str {
+    match action {
+        ReferentialAction::Restrict => "restrict",
+        ReferentialAction::Cascade => "cascade",
+        ReferentialAction::SetNull => "set_null",
+        ReferentialAction::SetDefault => "set_default",
+        ReferentialAction::NoAction => "no_action",
     }
 }

@@ -159,6 +159,7 @@ fn belongs_to_target_not_registered() {
                         target: MISSING.field(0),
                     }],
                     constraint: None,
+                    defaults: vec![],
                 },
             }),
         )],

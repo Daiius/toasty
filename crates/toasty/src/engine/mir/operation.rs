@@ -1,8 +1,8 @@
 use crate::engine::effect;
 
 use super::{
-    Alias, Const, CountRows, DeleteByKey, Eval, ExecStatement, Filter, FindPkByIndex, GetByKey,
-    NestedMerge, Node, QueryPk, ReadModifyWrite, Repeat, Scan, UpdateByKey, Upsert,
+    Alias, AssertNoRows, Const, CountRows, DeleteByKey, Eval, ExecStatement, Filter, FindPkByIndex,
+    GetByKey, NestedMerge, Node, QueryPk, ReadModifyWrite, Repeat, Scan, UpdateByKey, Upsert,
 };
 
 /// A step in the query execution plan.
@@ -13,6 +13,9 @@ use super::{
 pub(crate) enum Operation {
     /// Pass another node's output through unchanged (fills a reserved slot)
     Alias(Alias),
+
+    /// Fail with a foreign key violation when the input returned rows
+    AssertNoRows(AssertNoRows),
 
     /// A constant value
     Const(Const),
@@ -64,6 +67,7 @@ impl Operation {
     pub(crate) fn name(&self) -> &'static str {
         match self {
             Operation::Alias(_) => "alias",
+            Operation::AssertNoRows(_) => "assert_no_rows",
             Operation::Const(_) => "const",
             Operation::CountRows(_) => "count_rows",
             Operation::DeleteByKey(_) => "delete_by_key",
@@ -100,6 +104,7 @@ impl Operation {
             | Operation::Upsert(_) => true,
 
             Operation::Alias(_)
+            | Operation::AssertNoRows(_)
             | Operation::Const(_)
             | Operation::CountRows(_)
             | Operation::Eval(_)
@@ -121,6 +126,9 @@ impl Operation {
             | Operation::ReadModifyWrite(_)
             | Operation::UpdateByKey(_)
             | Operation::Upsert(_) => true,
+
+            // A failed check aborts the plan, so it must never be skipped.
+            Operation::AssertNoRows(_) => true,
 
             // `classify` walks the statement tree, so a `Query` wrapping a
             // data-modifying CTE (the OCC conditional-write path) classifies

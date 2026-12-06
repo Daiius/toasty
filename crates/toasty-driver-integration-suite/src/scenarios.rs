@@ -21,6 +21,7 @@ pub mod has_many_belongs_to_with_flags;
 pub mod has_many_multi_relation;
 pub mod has_many_nullable_fk;
 pub mod has_many_same_target;
+pub mod has_many_set_null_fk;
 pub mod has_many_unique_title;
 pub mod has_one_optional_belongs_to;
 pub mod in_list_item;

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] deleting a record no longer deletes or detaches the records
+  that reference it unless their `#[belongs_to]` declares it with
+  `foreign_key(on_delete = cascade | set_null | set_default)`. The default
+  `on_delete` is `restrict`: the delete fails with an error for which
+  `Error::is_foreign_key_violation()` is `true` while referencing records
+  exist, with or without a `has_many`/`has_one` on the parent. Previously a
+  `has_many`/`has_one` implied a cascade (required key) or `SET NULL`
+  (optional key). To keep that behavior, add the matching `on_delete` to each
+  `belongs_to`.
+- on databases with foreign key constraints (PostgreSQL), the declared
+  `on_delete` is left to the database: deleting a parent sends a single
+  `DELETE`. Elsewhere the engine carries the action out, including the new
+  `restrict` / `no_action` check. `set_default`, `set_null` on a
+  `#[version]`ed model, and cascades that reach a required `has_one` owner are
+  always carried out by the engine so the result does not depend on the
+  database.
+- `foreign_key(disabled)` now also turns off the engine's action: deleting the
+  parent leaves referencing records untouched.
+- PostgreSQL foreign key violations (SQLSTATE `23001`, `23503`) are reported
+  as `Error::is_foreign_key_violation()` instead of a generic driver error.
+
 ### Added
 
 - [**breaking**] create database `FOREIGN KEY` constraints from `#[belongs_to]`
