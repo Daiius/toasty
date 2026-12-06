@@ -7,7 +7,6 @@ pub(crate) mod eval;
 pub(crate) mod exec;
 
 mod bind;
-mod db_cascade;
 #[cfg(test)]
 pub(crate) mod test_util;
 
@@ -29,11 +28,10 @@ mod upsert;
 mod verify;
 
 use crate::Result;
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 use toasty_core::{
     Connection, Schema,
     driver::{Capability, operation::RawSql},
-    schema::app,
     stmt::{self, Statement},
 };
 
@@ -62,35 +60,12 @@ pub(crate) struct Engine {
 
     /// Driver capabilities, used during planning.
     pub(crate) capability: &'static Capability,
-
-    /// `has_one` / `has_many` fields whose delete cascade is left to the
-    /// database's foreign keys. Empty unless
-    /// [`Builder::rely_on_database_foreign_keys`](crate::db::Builder::rely_on_database_foreign_keys)
-    /// is enabled.
-    pub(crate) database_cascades: Arc<HashSet<app::FieldId>>,
 }
 
 impl Engine {
     /// Creates a new [`Engine`] with the given schema and capability.
     pub(crate) fn new(schema: Arc<Schema>, capability: &'static Capability) -> Engine {
-        Engine {
-            schema,
-            capability,
-            database_cascades: Arc::default(),
-        }
-    }
-
-    /// Leave delete cascades that the database's foreign keys perform the
-    /// same way to the database. See [`db_cascade::database_cascades`].
-    pub(crate) fn rely_on_database_foreign_keys(mut self) -> Engine {
-        self.database_cascades =
-            Arc::new(db_cascade::database_cascades(&self.schema, self.capability));
-        self
-    }
-
-    /// Whether the database performs the delete cascade of `field`.
-    pub(crate) fn is_database_cascade(&self, field: app::FieldId) -> bool {
-        self.database_cascades.contains(&field)
+        Engine { schema, capability }
     }
 
     /// Returns the driver's capabilities.

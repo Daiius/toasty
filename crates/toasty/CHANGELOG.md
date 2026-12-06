@@ -16,12 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back to its children now fails while children reference it. Migrations
   generated from an existing snapshot add the constraints with
   `ALTER TABLE .. ADD CONSTRAINT`.
-- `Builder::rely_on_database_foreign_keys(true)` leaves a delete's cascade to
-  the database where its `FOREIGN KEY` constraints do exactly what Toasty
-  would (`ON DELETE CASCADE` for a required key, `SET NULL` for an optional
-  one, across the whole subtree), so deleting a parent sends one `DELETE`
-  instead of one statement per relation inside a transaction. Off by default;
-  it assumes the constraints exist in the database as declared.
 
 ### Fixed
 

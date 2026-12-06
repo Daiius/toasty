@@ -85,7 +85,6 @@ pub mod relation_belongs_to_one_way;
 pub mod relation_belongs_to_self_referential;
 pub mod relation_chain;
 pub mod relation_chain_composite_key;
-pub mod relation_database_cascade;
 pub mod relation_eager;
 pub mod relation_filter_association;
 pub mod relation_filter_inputs;
