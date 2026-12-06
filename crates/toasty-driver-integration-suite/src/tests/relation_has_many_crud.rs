@@ -156,7 +156,19 @@ pub async fn crud_user_todos(test: &mut Test) -> Result<()> {
 
     let id = user.id;
 
-    // Delete the user and associated TODOs are deleted
+    // `Todo::user` declares no `on_delete`, so the default `restrict` blocks
+    // deleting a user that still has todos.
+    let err = User::filter_by_id(id)
+        .delete()
+        .exec(&mut db)
+        .await
+        .unwrap_err();
+    assert!(err.is_foreign_key_violation(), "{err}");
+    User::get_by_id(&mut db, &id).await?;
+    Todo::get_by_id(&mut db, &ids[2]).await?;
+
+    // Deleting the todos first lets the user go.
+    user.todos().delete().exec(&mut db).await?;
     user.delete().exec(&mut db).await?;
     assert_err!(User::get_by_id(&mut db, &id).await);
     assert_err!(Todo::get_by_id(&mut db, &ids[2]).await);
@@ -908,7 +920,7 @@ pub async fn belongs_to_required(test: &mut Test) {
     assert_err!(Todo::create().exec(&mut db).await);
 }
 
-#[driver_test(scenario(crate::scenarios::has_many_nullable_fk))]
+#[driver_test(scenario(crate::scenarios::has_many_set_null_fk))]
 pub async fn delete_when_belongs_to_optional(test: &mut Test) -> Result<()> {
     let mut db = setup(test).await;
 
@@ -954,7 +966,7 @@ pub async fn delete_by_query_with_i64_key(test: &mut Test) -> Result<()> {
         #[index]
         user_id: i64,
 
-        #[belongs_to(key = user_id, references = id)]
+        #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
         user: toasty::Deferred<User>,
     }
 

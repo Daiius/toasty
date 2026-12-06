@@ -372,11 +372,13 @@ pub async fn bounded_delete_rejects_offset(t: &mut Test) -> Result<()> {
     Ok(())
 }
 
-/// A delete that Toasty expands into cascading writes cannot be bounded or
-/// counted: the bound and count would not describe one statement.
+/// A delete that Toasty expands into other statements (here, the engine's
+/// own `restrict` check, on a database without foreign key constraints)
+/// cannot be bounded or counted: the bound and count would not describe one
+/// statement.
 #[driver_test(
     id(ID),
-    requires(and(bounded_delete, delete_count)),
+    requires(and(bounded_delete, delete_count, not(foreign_keys))),
     scenario(crate::scenarios::has_many_belongs_to)
 )]
 pub async fn bounded_delete_rejects_cascade(t: &mut Test) -> Result<()> {
@@ -499,5 +501,59 @@ pub async fn counted_delete_unsupported(t: &mut Test) -> Result<()> {
     assert!(err.is_unsupported_feature(), "unexpected error: {err}");
     assert!(t.log().is_empty());
     assert_struct!(User::all().exec(&mut db).await?, [_, _, _]);
+    Ok(())
+}
+
+/// With database foreign keys, a cascade is the database's job, so a delete
+/// of a parent stays one statement and can be bounded and counted.
+#[driver_test(requires(and(bounded_delete, delete_count, foreign_keys)))]
+pub async fn bounded_delete_with_database_cascade(t: &mut Test) -> Result<()> {
+    #[derive(Debug, toasty::Model)]
+    struct User {
+        #[key]
+        #[auto]
+        id: uuid::Uuid,
+
+        #[index]
+        name: String,
+
+        #[has_many]
+        todos: toasty::Deferred<Vec<Todo>>,
+    }
+
+    #[derive(Debug, toasty::Model)]
+    struct Todo {
+        #[key]
+        #[auto]
+        id: uuid::Uuid,
+
+        #[index]
+        user_id: uuid::Uuid,
+
+        #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+        user: toasty::Deferred<User>,
+    }
+
+    let mut db = t.setup_db(models!(User, Todo)).await;
+    for name in ["a", "b"] {
+        toasty::create!(User {
+            name: name,
+            todos: [{}, {}]
+        })
+        .exec(&mut db)
+        .await?;
+    }
+
+    let deleted = User::filter_by_name("a")
+        .delete()
+        .affected_count()
+        .exec(&mut db)
+        .await?;
+    assert_eq!(deleted, 1);
+    assert_eq!(Todo::all().exec(&mut db).await?.len(), 2);
+
+    User::all().limit(1).delete().exec(&mut db).await?;
+    assert!(User::all().exec(&mut db).await?.is_empty());
+    assert!(Todo::all().exec(&mut db).await?.is_empty());
     Ok(())
 }
