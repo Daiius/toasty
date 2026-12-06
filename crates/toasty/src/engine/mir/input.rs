@@ -25,6 +25,7 @@ impl Operation {
 
         match self {
             Operation::Alias(m) => vec![(m.input, Always)],
+            Operation::AssertNoRows(m) => vec![(m.input, Always)],
             Operation::Const(_m) => vec![],
             Operation::DeleteByKey(m) => vec![(m.input, Always)],
             Operation::Eval(m) => match m.row_input {

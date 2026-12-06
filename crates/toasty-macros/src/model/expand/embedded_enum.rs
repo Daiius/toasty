@@ -664,6 +664,7 @@ impl Expand<'_> {
                 fields: vec![ #( #fk_fields ),* ],
                 // No database constraint for relations inside an embed.
                 constraint: None,
+                defaults: vec![],
             }
         }
     }

@@ -19,6 +19,7 @@ use crate::schema::db::ReferentialAction;
 ///         target: ModelId(1).field(0),
 ///     }],
 ///     constraint: Some(Default::default()),
+///     defaults: vec![],
 /// };
 /// assert_eq!(fk.fields.len(), 1);
 /// ```
@@ -35,6 +36,14 @@ pub struct ForeignKey {
     /// [`Capability::foreign_keys`](crate::driver::Capability::foreign_keys));
     /// otherwise this setting is ignored.
     pub constraint: Option<ForeignKeyActions>,
+
+    /// The values the key fields take when `on_delete = set_default`
+    /// applies, one per entry of [`fields`](Self::fields), taken from each
+    /// key field's `#[default(...)]`. Empty for every other action.
+    ///
+    /// Toasty does not emit column `DEFAULT` clauses, so the database cannot
+    /// perform `SET DEFAULT` itself; the engine always assigns these values.
+    pub defaults: Vec<crate::stmt::Expr>,
 }
 
 /// The referential actions of a foreign key constraint.

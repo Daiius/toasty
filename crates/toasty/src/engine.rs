@@ -20,6 +20,7 @@ mod lower;
 mod mir;
 mod normalize;
 mod plan;
+mod referential;
 mod select_item;
 pub(crate) use select_item::{SelectItem, SelectItems};
 mod simplify;
@@ -60,12 +61,21 @@ pub(crate) struct Engine {
 
     /// Driver capabilities, used during planning.
     pub(crate) capability: &'static Capability,
+
+    /// How each `belongs_to`'s `on_delete` is carried out: by the database's
+    /// foreign key, or by the engine.
+    pub(crate) referential: Arc<referential::Referential>,
 }
 
 impl Engine {
     /// Creates a new [`Engine`] with the given schema and capability.
     pub(crate) fn new(schema: Arc<Schema>, capability: &'static Capability) -> Engine {
-        Engine { schema, capability }
+        let referential = Arc::new(referential::Referential::new(&schema, capability));
+        Engine {
+            schema,
+            capability,
+            referential,
+        }
     }
 
     /// Returns the driver's capabilities.

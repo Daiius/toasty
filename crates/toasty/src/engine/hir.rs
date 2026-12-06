@@ -112,6 +112,12 @@ pub(super) struct StatementInfo {
     /// re-entrant planning when a statement is reached again through a
     /// dependency cycle that is acyclic at the operation level.
     pub(super) planning: Cell<bool>,
+
+    /// When set, the statement is a query for rows that block a delete
+    /// (`on_delete = restrict` / `no_action` carried out by the engine):
+    /// execution fails with a foreign key violation carrying this message
+    /// if it returns any row.
+    pub(super) restrict: Option<String>,
 }
 
 index_vec::define_index_type! {
@@ -160,6 +166,7 @@ impl StatementInfo {
             output: Cell::new(None),
             independent: true,
             planning: Cell::new(false),
+            restrict: None,
         }
     }
 

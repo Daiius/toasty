@@ -71,6 +71,7 @@ impl Engine {
             scopes: IndexVec::new(),
             engine: self,
             relations: vec![],
+            referential_actions: vec![],
             errors: vec![],
             dependencies: IndexSet::new(),
             insert_stmts: vec![],
@@ -183,6 +184,11 @@ struct LoweringState<'a> {
     /// consistency. This field tracks the current relation edge being traversed
     /// so the planner doesn't walk it backwards.
     relations: Vec<app::FieldId>,
+
+    /// `belongs_to` fields whose `on_delete` the engine is currently
+    /// carrying out, outermost first. Reaching one again means the
+    /// referential actions form a cycle the engine cannot unroll.
+    referential_actions: Vec<app::FieldId>,
 
     /// All new statements should include these as part of its dependencies
     dependencies: IndexSet<hir::StmtId>,
