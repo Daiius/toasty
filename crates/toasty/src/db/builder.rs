@@ -54,6 +54,9 @@ pub struct Builder {
 
     /// Connection pool configuration
     pool: PoolConfig,
+
+    /// Leave delete cascades to the database's foreign keys.
+    rely_on_database_foreign_keys: bool,
 }
 
 impl Builder {
@@ -212,6 +215,44 @@ impl Builder {
     /// Defaults to `None` (no cap).
     pub fn pool_max_connection_idle_time(&mut self, idle: Option<Duration>) -> &mut Self {
         self.pool.max_connection_idle_time = idle;
+        self
+    }
+
+    /// Leave delete cascades to the database's `FOREIGN KEY` constraints
+    /// where they do exactly what Toasty would do.
+    ///
+    /// Deleting a row normally makes Toasty delete (or detach) the rows its
+    /// `has_one` / `has_many` relations point at, one statement per
+    /// relation, before deleting the row itself. When this is enabled and
+    /// the database's constraint does the same thing — `ON DELETE CASCADE`
+    /// for a required `belongs_to`, `ON DELETE SET NULL` for an optional
+    /// one — Toasty sends only the parent's `DELETE` and lets the database
+    /// handle the rest.
+    ///
+    /// A relation is left to the database only when its whole subtree is:
+    /// if the children it deletes have relations of their own that the
+    /// database would not handle identically (a `RESTRICT` constraint, a
+    /// `foreign_key(disabled)` relation, a required `has_one` owner, a
+    /// `#[version]` field on rows set to `NULL`), Toasty keeps issuing the
+    /// statements for that relation. Relations that are reassigned or
+    /// cleared by an update are unaffected.
+    ///
+    /// Has no effect on drivers that do not create foreign keys
+    /// ([`Capability::foreign_keys`](toasty_core::driver::Capability::foreign_keys)
+    /// is `false`). Defaults to `false`.
+    ///
+    /// # Warning
+    ///
+    /// Toasty decides from the schema it built from your models, not from
+    /// the database. It assumes the constraints exist as declared. If the
+    /// database lacks them — a migration that adds or changes a constraint
+    /// was not applied, the tables were created outside Toasty, or a
+    /// constraint was dropped by hand — deletes silently leave orphaned
+    /// child rows behind (or fail, if the database has a `RESTRICT`
+    /// constraint instead). Enable this only when the database schema is
+    /// managed by Toasty's migrations and kept up to date.
+    pub fn rely_on_database_foreign_keys(&mut self, enabled: bool) -> &mut Self {
+        self.rely_on_database_foreign_keys = enabled;
         self
     }
 
@@ -377,7 +418,10 @@ impl Builder {
 
         tracing::info!(tables = schema.db.tables.len(), "schema built successfully");
 
-        let engine = Engine::new(Arc::new(schema), capability);
+        let mut engine = Engine::new(Arc::new(schema), capability);
+        if self.rely_on_database_foreign_keys {
+            engine = engine.rely_on_database_foreign_keys();
+        }
         let pool = Pool::new(driver, engine.clone(), self.pool.clone())?;
 
         let shared = Arc::new(Shared { engine, pool });
