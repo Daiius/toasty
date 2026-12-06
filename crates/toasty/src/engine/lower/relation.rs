@@ -80,13 +80,21 @@ struct UpdateRelationSource<'a> {
 
 impl LowerStatement<'_, '_> {
     pub(super) fn plan_stmt_delete_relations(&mut self, mut stmt: &stmt::Delete) {
-        // Cascading deletes are only handled at the application level
+        // Cascading deletes are handled at the application level, except
+        // where `Builder::rely_on_database_foreign_keys` leaves them to the
+        // database.
         let Some(model) = self.expr_cx.target().as_model() else {
             return;
         };
 
         // Handle any cascading deletes
         for field in model.fields.iter() {
+            // The database's foreign key deletes or detaches these rows
+            // itself when the source row goes.
+            if self.state.engine.is_database_cascade(field.id) {
+                continue;
+            }
+
             self.plan_mut_relation_field(
                 field,
                 Mutation::DisassociateAll { delete: true },
