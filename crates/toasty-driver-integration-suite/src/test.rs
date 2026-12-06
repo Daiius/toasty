@@ -68,11 +68,37 @@ impl Test {
         models: ModelSet,
         customize: impl FnOnce(&mut toasty::db::Builder),
     ) -> toasty::Result<Db> {
+        let prefix = self.isolate.table_prefix();
+        self.try_setup_db_prefixed(prefix, models, customize).await
+    }
+
+    /// Setup another database in the same test, with its own set of tables
+    /// (the test's table prefix followed by `name`). Useful to compare the
+    /// same models under two configurations. The operation log switches to
+    /// the new database.
+    pub async fn setup_another_db_with(
+        &mut self,
+        name: &str,
+        models: ModelSet,
+        customize: impl FnOnce(&mut toasty::db::Builder),
+    ) -> Db {
+        let prefix = format!("{}{name}_", self.isolate.table_prefix());
+        self.try_setup_db_prefixed(prefix, models, customize)
+            .await
+            .unwrap()
+    }
+
+    async fn try_setup_db_prefixed(
+        &mut self,
+        prefix: String,
+        models: ModelSet,
+        customize: impl FnOnce(&mut toasty::db::Builder),
+    ) -> toasty::Result<Db> {
         let mut builder = toasty::Db::builder();
         builder.models(models);
 
         // Set the table prefix
-        builder.table_name_prefix(&self.isolate.table_prefix());
+        builder.table_name_prefix(&prefix);
 
         // Apply caller customizations
         customize(&mut builder);
