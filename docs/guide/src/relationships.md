@@ -312,6 +312,62 @@ constraint.
 SQLite, MySQL, Turso, and DynamoDB create no constraints yet; the
 `foreign_key(...)` option is accepted and ignored on those drivers.
 
+### Leaving cascades to the database
+
+By default Toasty runs its own cascade even when the database constraint would
+do the same, so deleting a parent sends one statement per `has_many`/`has_one`
+(and per level below it), wrapped in a transaction. When the constraints match
+what Toasty does, you can let the database do the work instead:
+
+```rust,ignore
+let db = toasty::Db::builder()
+    .models(toasty::models!(User, Post))
+    .rely_on_database_foreign_keys(true)
+    .connect(&url)
+    .await?;
+```
+
+With this option, Toasty skips its own statements for a relation when all of
+the following hold:
+
+- The driver creates foreign key constraints (PostgreSQL today; elsewhere the
+  option has no effect).
+- The `belongs_to` side has a constraint (not `foreign_key(disabled)`), and its
+  `on_delete` matches Toasty's behavior: `cascade` for a required key,
+  `set_null` for an optional key (`Option<_>`). `restrict`, `no_action`, and
+  `set_default` never match.
+- For `set_null`, the child model has no `#[version]` field (Toasty's own
+  update would advance it; the database's does not).
+- For `cascade`, everything below the children matches too: each of the
+  child's own `has_many`/`has_one` relations meets these same conditions, and
+  the child has no other `belongs_to` paired with a required `has_one` (Toasty
+  would delete that owner; no constraint does).
+
+A relation that fails any check keeps Toasty's cascade, so a `RESTRICT` deeper
+in the tree still works as before. Detaching or reassigning a relation in an
+update is not affected.
+
+```rust,ignore
+#[derive(Debug, toasty::Model)]
+struct Post {
+    // ...
+    #[index]
+    user_id: u64,
+
+    // ON DELETE CASCADE: deleting a user sends a single DELETE
+    #[belongs_to(key = user_id, references = id, foreign_key(on_delete = cascade))]
+    user: toasty::Deferred<User>,
+}
+```
+
+> **Warning:** Toasty decides from the schema built from your models, not by
+> inspecting the database. If the database lacks a constraint that the models
+> declare — a migration that adds or changes it was not applied, the tables
+> were created outside Toasty, or the constraint was dropped by hand — deleting
+> a parent silently leaves orphaned child rows (or fails, if the database has a
+> `RESTRICT` constraint instead). Enable this only when Toasty's migrations
+> manage the database schema and are kept applied.
+
 ## Choosing the right relationship type
 
 | You want to express… | Use | FK goes on |
