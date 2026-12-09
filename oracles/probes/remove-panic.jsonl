@@ -1,0 +1,4 @@
+{"backend":"sqlite","rows":[["R",1,null],["Kc",1,1]],"actions":[{"op":"remove","type":"Kc","id":1}]}
+{"backend":"sqlite","rows":[["R",1,null],["Kd",1,1]],"actions":[{"op":"remove","type":"Kd","id":1}]}
+{"backend":"postgresql","rows":[["R",0,null],["R",1,null],["Kc",0,0],["Kc",1,1]],"actions":[{"op":"remove","type":"Kc","id":1}]}
+{"backend":"postgresql","rows":[["R",0,null],["R",1,null],["Kd",1,1]],"actions":[{"op":"remove","type":"Kd","id":1}]}

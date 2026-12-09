@@ -25,6 +25,7 @@ database of its own.
 
 - `pnpm exec tsx scripts/measure.ts <delete|remove> <count> [seed]`: the share
   of generated histories that break each law, by the kind of break.
+- `probes/run.sh <file>`: runs hand-written requests (`probes/*.jsonl`) through the harness.
 - `pnpm exec tsx scripts/schemata-gaps.ts [--jobs 4]`: the gap check for the
   Rust code. `oracle-gaps` mutates only TypeScript, so this builds the harness
   with the `schemata` feature of `toasty`, which compiles every mutant of the
@@ -34,3 +35,5 @@ database of its own.
 
 The `schemata` feature only adds `#[cfg_attr(feature = "schemata", ..)]` to the
 engine's functions; without it, nothing in `crates/toasty` changes.
+
+The latest results, with the class of bug the failing law shows and the gap list, are in [RESULTS.md](RESULTS.md).
