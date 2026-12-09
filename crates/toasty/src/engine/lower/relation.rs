@@ -82,6 +82,10 @@ struct UpdateRelationSource<'a> {
 }
 
 impl LowerStatement<'_, '_> {
+    #[cfg_attr(
+        feature = "schemata",
+        schemata_macro::mutate("LowerStatement::plan_stmt_delete_relations")
+    )]
     pub(super) fn plan_stmt_delete_relations(&mut self, mut stmt: &stmt::Delete) {
         let Some(model) = self.expr_cx.target().as_model() else {
             return;
@@ -114,6 +118,10 @@ impl LowerStatement<'_, '_> {
     ///
     /// Nothing is planned when the database's foreign key performs the
     /// action (see [`Referential`](crate::engine::referential::Referential)).
+    #[cfg_attr(
+        feature = "schemata",
+        schemata_macro::mutate("LowerStatement::plan_referential_action")
+    )]
     fn plan_referential_action(&mut self, field: &Field, source: &mut dyn RelationSource) {
         let belongs_to = field.ty.as_belongs_to_unwrap();
         let Some(actions) = belongs_to.foreign_key.constraint else {

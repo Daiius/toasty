@@ -36,6 +36,7 @@ pub(crate) struct Referential {
 }
 
 impl Referential {
+    #[cfg_attr(feature = "schemata", schemata_macro::mutate("Referential::new"))]
     pub(crate) fn new(schema: &Schema, capability: &Capability) -> Referential {
         let mut referential = Referential::default();
 
@@ -78,12 +79,17 @@ impl Referential {
 
     /// The `belongs_to` fields that reference `model` and declare an
     /// `on_delete` action (that is, are not `foreign_key(disabled)`).
+    #[cfg_attr(feature = "schemata", schemata_macro::mutate("Referential::incoming"))]
     pub(crate) fn incoming(&self, model: ModelId) -> &[FieldId] {
         self.incoming.get(&model).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Whether the database performs the `on_delete` action of `belongs_to`,
     /// so the engine issues nothing for it.
+    #[cfg_attr(
+        feature = "schemata",
+        schemata_macro::mutate("Referential::is_database")
+    )]
     pub(crate) fn is_database(&self, belongs_to: FieldId) -> bool {
         self.database.contains(&belongs_to)
     }
@@ -101,6 +107,10 @@ impl Check<'_> {
     /// `visiting` holds the relations being checked further up. Reaching one
     /// again closes a cycle (e.g. a self-referential tree); each edge of the
     /// cycle is judged on its own when first reached.
+    #[cfg_attr(
+        feature = "schemata",
+        schemata_macro::mutate("Check::database_performs")
+    )]
     fn database_performs(&self, field: FieldId, visiting: &mut Vec<FieldId>) -> bool {
         if visiting.contains(&field) {
             return true;
@@ -143,6 +153,7 @@ impl Check<'_> {
 
     /// Whether deleting rows of `via`'s model through a database cascade
     /// leaves the same rows behind as the engine deleting them would.
+    #[cfg_attr(feature = "schemata", schemata_macro::mutate("Check::deleted_model"))]
     fn deleted_model(&self, via: &Field, visiting: &mut Vec<FieldId>) -> bool {
         let Some(model) = self.schema.app.model(via.id.model).as_root() else {
             return false;
@@ -173,6 +184,7 @@ impl Check<'_> {
     }
 
     /// The database constraint created for `field` (a `belongs_to`), if any.
+    #[cfg_attr(feature = "schemata", schemata_macro::mutate("Check::constraint"))]
     fn constraint(&self, field: &Field) -> Option<&db::ForeignKeyConstraint> {
         let FieldTy::BelongsTo(belongs_to) = &field.ty else {
             return None;
@@ -198,6 +210,7 @@ impl Check<'_> {
 
 /// The single column storing a mapped field, looking through newtype
 /// embedded structs.
+#[cfg_attr(feature = "schemata", schemata_macro::mutate("single_column"))]
 fn single_column(mut field: &mapping::Field) -> Option<db::ColumnId> {
     loop {
         match field {

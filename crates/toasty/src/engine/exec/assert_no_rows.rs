@@ -5,6 +5,10 @@ use crate::{
 use toasty_core::driver::{ExecResponse, Rows};
 
 impl Exec<'_> {
+    #[cfg_attr(
+        feature = "schemata",
+        schemata_macro::mutate("Exec::exec_assert_no_rows")
+    )]
     pub(super) async fn exec_assert_no_rows(
         &mut self,
         action: &mir::AssertNoRows,

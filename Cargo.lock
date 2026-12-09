@@ -4173,6 +4173,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemata"
+version = "0.0.0"
+
+[[package]]
+name = "schemata-macro"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5156,6 +5169,8 @@ dependencies = [
  "linktime",
  "proptest",
  "rust_decimal",
+ "schemata",
+ "schemata-macro",
  "serde",
  "serde_core",
  "serde_json",
