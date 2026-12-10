@@ -94,6 +94,14 @@ fn has_let(e: &Expr) -> bool {
     }
 }
 
+/// Wraps a rewritten expression in parentheses. A block or an `if` that
+/// starts a statement ends the statement there, so `{ .. } || x` would parse
+/// as a block followed by a closure.
+fn parenthesize(e: &mut Expr) {
+    let inner = e.clone();
+    *e = parse_quote!((#inner));
+}
+
 fn swap_op(op: &BinOp) -> Option<(BinOp, &'static str)> {
     Some(match op {
         BinOp::Or(_) => (parse_quote!(&&), "logical"),
@@ -178,6 +186,7 @@ impl VisitMut for Rewriter {
                 } else {
                     parse_quote!(if ::schemata::choose(#id) { #l #mop #r } else { #l #op #r })
                 };
+                parenthesize(e);
             }
             Expr::Unary(u) if matches!(u.op, UnOp::Not(_)) => {
                 let inner = &u.expr;
@@ -189,6 +198,7 @@ impl VisitMut for Rewriter {
                     let __x: bool = #inner;
                     ::schemata::site(#id, !__x, __x)
                 });
+                parenthesize(e);
             }
             Expr::MethodCall(m) => {
                 let name = m.method.to_string();
@@ -220,6 +230,7 @@ impl VisitMut for Rewriter {
                 } else {
                     parse_quote!(if ::schemata::choose(#id) { #recv.#b(#args) } else { #recv.#a(#args) })
                 };
+                parenthesize(e);
             }
             Expr::Lit(ExprLit {
                 lit: Lit::Bool(v), ..
